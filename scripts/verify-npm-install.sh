@@ -29,7 +29,9 @@ verify_platform_packages() {
 # npm may succeed while omitting an optional platform package that has not
 # propagated yet. Retry archive downloads, execution, and the channel pointer
 # with a clean npm cache so prior runs cannot mask unavailable public artifacts.
-for attempt in 1 2 3 4 5 6; do
+# An initial check followed by 60 waits of 20 seconds covers registry processing.
+max_attempts=61
+for ((attempt = 1; attempt <= max_attempts; attempt++)); do
   prefix="$verification_dir/attempt-$attempt"
   if verify_platform_packages "$prefix" &&
     npm install --prefix "$prefix" --cache "$prefix/cache" --prefer-online \
@@ -39,9 +41,9 @@ for attempt in 1 2 3 4 5 6; do
     test "$(npm view "@flintpay/cli@$NPM_TAG" version --cache "$prefix/cache" --prefer-online)" = "$CLI_VERSION"; then
     exit 0
   fi
-  if [ "$attempt" -lt 6 ]; then
+  if [ "$attempt" -lt "$max_attempts" ]; then
     sleep "${FLINT_NPM_RETRY_DELAY:-20}"
   fi
 done
-echo "Published npm installation could not be verified after six attempts." >&2
+echo "Published npm installation could not be verified after $max_attempts attempts." >&2
 exit 1

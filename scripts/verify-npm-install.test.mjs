@@ -11,8 +11,8 @@ for (const [scenario, attempts] of [
   ["missing-binary-once", 2],
   ["missing-platform-once", 2],
   ["wrong-tag-once", 2],
-  ["missing-platform", 6],
-  ["missing-binary", 6],
+  ["missing-platform", 61],
+  ["missing-binary", 61],
   ["prerelease", 1],
 ]) {
   test(`public npm readiness: ${scenario}`, { skip: process.platform === "win32" }, () => {
