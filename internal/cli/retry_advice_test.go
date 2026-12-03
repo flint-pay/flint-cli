@@ -120,6 +120,35 @@ func TestRetryAdviceUnsentFailuresKeepNoKey(t *testing.T) {
 	}
 }
 
+func TestUnconfirmedOrderPayUsesServerRecoveryAdvice(t *testing.T) {
+	const nextSteps = "Read the payment attempts. Keep the original Idempotency-Key while the outcome is unclear."
+	for _, retry := range []string{"after_refresh", "none"} {
+		t.Run(retry, func(t *testing.T) {
+			app, _, stderr := testApp(t, "http://127.0.0.1:1")
+			serverError := map[string]any{
+				"type": "conflict_error", "code": "IDEMPOTENCY_OUTCOME_UNCONFIRMED", "message": "Flint could not confirm the outcome of the original request.",
+				"remediation": map[string]any{
+					"retry": retry, "next_steps": nextSteps,
+					"next_actions": []any{map[string]any{"action_type": "list_order_payment_attempts", "url": "/v1/orders/ord_fixture/payment-attempts"}},
+				},
+			}
+			e := apiErrorFromResponse(&apiResponse{Status: 409, Value: map[string]any{"error": serverError}})
+			withIdempotencyRetryContext(e, "original-pay")
+			app.writeError(e, defaultOptions())
+			output := stderr.String()
+			if !strings.Contains(output, nextSteps) || !strings.Contains(output, "Idempotency key: original-pay") || strings.Contains(output, "use a new --idempotency-key") {
+				t.Fatal(output)
+			}
+			env := terminalErrorEnvelope(t, e)
+			if lookupPathValue(env, "error.details.idempotency_key") != "original-pay" ||
+				lookupPathValue(env, "error.remediation.next_actions.0.url") != "/v1/orders/ord_fixture/payment-attempts" ||
+				lookupPathValue(env, "error.details.remediation.next_actions.0.reason_message") != nil {
+				t.Fatal(env)
+			}
+		})
+	}
+}
+
 func TestRetryAdviceNoKeyRoutes(t *testing.T) {
 	for _, name := range []string{"customers.get", "discount-previews.create"} {
 		t.Run(name, func(t *testing.T) {
