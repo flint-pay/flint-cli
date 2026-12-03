@@ -59,6 +59,8 @@ func connectionFailedBeforeSend(err error) bool {
 	return errors.As(err, &operation) && operation.Op == "dial" || errors.As(err, &dns)
 }
 
+const idempotencyOutcomeUnconfirmed = "IDEMPOTENCY_OUTCOME_UNCONFIRMED"
+
 func apiOutcomeUnknown(e *CLIError) bool {
 	if e.HTTPStatus >= 500 && e.HTTPStatus <= 599 || e.Code == "IDEMPOTENCY_KEY_IN_PROGRESS" || e.Code == "IDEMPOTENCY_RECOVERY_REQUIRED" {
 		return true
@@ -81,6 +83,11 @@ func apiOutcomeUnknown(e *CLIError) bool {
 }
 
 func (h *requestHistory) finalError(ctx context.Context, e *CLIError, method, path, key string) *CLIError {
+	if e.Code == idempotencyOutcomeUnconfirmed {
+		// A recovery response gives the caller more information than a
+		// transport timeout from an earlier attempt with the same key.
+		return e
+	}
 	canceled := errors.Is(e.Cause, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) && errorRetryable(e)
 	timedOut := transportTimedOut(e.Cause) || errors.Is(ctx.Err(), context.DeadlineExceeded) && errorRetryable(e)
 	// A later refused attempt (including an auth or throttle response before
