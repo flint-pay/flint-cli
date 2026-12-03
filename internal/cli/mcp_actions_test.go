@@ -166,6 +166,27 @@ func TestMCPRefreshAndReadRetriesDoNotLoseTheirResource(t *testing.T) {
 	}
 }
 
+func TestMCPUnconfirmedOrderPayKeepsServerRecoveryRead(t *testing.T) {
+	app, _, _ := testApp(t, "")
+	cmd := mustMCPTool(t, app, "orders.pay")
+	raw := map[string]any{
+		"type": "conflict_error", "code": idempotencyOutcomeUnconfirmed, "message": "The payment outcome is unclear.",
+		"remediation": map[string]any{"retry": "after_refresh", "next_actions": []any{
+			map[string]any{"action_type": "list_order_payment_attempts", "method": "GET", "url": "/v1/orders/ord_synthetic/payment-attempts?idempotency_key=original-pay"},
+		}},
+	}
+	e := apiErrorFromResponse(&apiResponse{Status: 409, Value: map[string]any{"error": raw}})
+	withIdempotencyRetryContext(e, "original-pay")
+	args := map[string]any{"order_id": "ord_synthetic"}
+	opts := defaultOptions()
+	actions := app.mcpNextActions(cmd, args, opts, app.mcpPolicy(opts), e, "sandbox")
+	if len(actions) != 1 || strings.Contains(fmt.Sprint(actions), "Use a new idempotency_key") ||
+		lookupPathValue(actions[0], "call.arguments.operation") != "orders.payment-attempts.list" ||
+		lookupPathValue(actions[0], "call.arguments.arguments.idempotency_key") != "original-pay" {
+		t.Fatal(actions)
+	}
+}
+
 func TestMCPScopeAnyAndFutureModesDoNotForceLive(t *testing.T) {
 	app, _, _ := testApp(t, "")
 	cmd := mustMCPTool(t, app, "customers.get")

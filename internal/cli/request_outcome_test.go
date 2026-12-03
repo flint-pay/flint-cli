@@ -76,6 +76,32 @@ func TestRequestBudgetExplicitOverride(t *testing.T) {
 	})
 }
 
+func TestUnconfirmedOrderPayAfterLostResponseShowsAPIRecovery(t *testing.T) {
+	app, _, _ := testApp(t, "http://127.0.0.1:1")
+	synctest.Test(t, func(t *testing.T) {
+		attempts := 0
+		app.HTTPClient = &http.Client{Transport: listenRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			attempts++
+			if r.Header.Get("Idempotency-Key") != "original-pay" {
+				t.Fatal("key changed")
+			}
+			if attempts == 1 {
+				return nil, io.EOF
+			}
+			return outcomeResponse(409, "req_unconfirmed", `{"error":{"type":"conflict_error","code":"IDEMPOTENCY_OUTCOME_UNCONFIRMED","message":"The payment outcome is unclear.","remediation":{"retry":"after_refresh","next_steps":"Keep the original Idempotency-Key."}}}`), nil
+		})}
+		_, e := app.doRequestWithin(t.Context(), defaultOptions().Timeout, "http://127.0.0.1:1", "", "POST", "/v1/orders/ord_fixture/pay", []byte(`{}`), "original-pay", false)
+		if e == nil || e.Code != idempotencyOutcomeUnconfirmed || attempts != 2 {
+			t.Fatalf("attempts=%d error=%+v", attempts, e)
+		}
+		env := terminalErrorEnvelope(t, e)
+		if lookupPathValue(env, "error.remediation.next_steps") != "Keep the original Idempotency-Key." ||
+			lookupPathValue(env, "error.details.idempotency_key") != "original-pay" {
+			t.Fatal(env)
+		}
+	})
+}
+
 func TestRequestOutcomeKeyedAPIResponses(t *testing.T) {
 	for _, tc := range []struct {
 		name, path, recovery, code, retry, extra string

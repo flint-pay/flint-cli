@@ -710,7 +710,7 @@ func withIdempotencyRetryContext(err *CLIError, idempotencyKey string) *CLIError
 		details["details"] = target
 	}
 	target["idempotency_key"] = idempotencyKey
-	if err.Code == "IDEMPOTENCY_OUTCOME_UNCONFIRMED" {
+	if err.Code == idempotencyOutcomeUnconfirmed {
 		// Use the recovery guidance from the API. Older servers report
 		// after_refresh even when the original payment may have run.
 		err.Details = details

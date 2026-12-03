@@ -596,7 +596,7 @@ func (a *App) mcpNextActions(cmd *Command, args map[string]any, opts Options, po
 	raw := mcpErrorObject(e)
 	remediation, _ := raw["remediation"].(map[string]any)
 	retry := remediationRetry(remediation)
-	if cmd != nil && !unknown && (!mcpResultIsWrite(cmd, args) || e.requestSent) {
+	if cmd != nil && !unknown && e.Code != idempotencyOutcomeUnconfirmed && (!mcpResultIsWrite(cmd, args) || e.requestSent) {
 		switch retry {
 		case "same_request":
 			identical := maps.Clone(args)
