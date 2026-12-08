@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.24.1-beta.1
+
+Install this CLI prerelease with `npm install -g @flintpay/cli@0.24.1-beta.1`.
+
+- Completed lists fetched with `--all` omit `next_page_token`. Scripts can check whether the field exists to detect a continuation token.
+- When an API error tells you how to retry after refreshing a resource, the CLI shows the API's instructions. If a payment outcome is unclear, keep the original idempotency key and follow the API's recovery instructions.
+
 ## 0.24.0 (2026-11-28)
 
 - The CLI and local MCP use the current public API schema, including checkout custom fields, platform fee rules, customer marketing consent, and shop buyer fields.

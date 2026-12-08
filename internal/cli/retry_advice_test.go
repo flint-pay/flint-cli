@@ -25,6 +25,9 @@ func TestRetryAdviceFollowsRemediation(t *testing.T) {
 		t.Run(tc.retry+tc.code, func(t *testing.T) {
 			app, out, stderr := testApp(t, "http://127.0.0.1:1")
 			serverError := map[string]any{"type": "conflict_error", "code": tc.code, "message": "fixture error", "details": []any{map[string]any{"reason": "fixture"}}, "remediation": map[string]any{"retry": tc.retry, "next_steps": "Inspect the current resource before deciding what to do."}}
+			if tc.retry == "after_refresh" {
+				serverError["remediation"].(map[string]any)["next_steps"] = "Inspect the current resource, then reuse its Idempotency-Key."
+			}
 			e := apiErrorFromResponse(&apiResponse{Status: 409, Value: map[string]any{"error": serverError}})
 			withIdempotencyRetryContext(e, "saved-action")
 			opts := defaultOptions()
@@ -53,7 +56,8 @@ func TestRetryAdviceFollowsRemediation(t *testing.T) {
 						t.Fatal(text)
 					}
 				case "after_refresh":
-					if !strings.Contains(text, "rebuild the request") || !strings.Contains(text, "use a new") || strings.Contains(text, "resend the identical") {
+					if strings.Count(text, "Next: ") != 1 || !strings.Contains(text, "reuse its Idempotency-Key") ||
+						strings.Contains(text, "use a new") || lookupPathValue(env, "error.details.remediation.next_actions") != nil {
 						t.Fatal(text)
 					}
 				default:
@@ -64,6 +68,31 @@ func TestRetryAdviceFollowsRemediation(t *testing.T) {
 			}
 			if got := lookupPathValue(serverError, "remediation.retry"); got != tc.retry {
 				t.Fatal("server error mutated", serverError)
+			}
+		})
+	}
+}
+
+func TestAfterRefreshAdviceWithNestedRemediation(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		steps string
+		want  string
+	}{
+		{"server steps", "Refresh and reuse the original key.", "Refresh and reuse the original key."},
+		{"blank steps", "  ", "use a new --idempotency-key"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app, _, stderr := testApp(t, "http://127.0.0.1:1")
+			serverError := map[string]any{
+				"type": "conflict_error", "code": "VERSION_CONFLICT", "message": "The version changed.",
+				"details": map[string]any{"remediation": map[string]any{"retry": "after_refresh", "next_steps": tc.steps}},
+			}
+			e := apiErrorFromResponse(&apiResponse{Status: 409, Value: map[string]any{"error": serverError}})
+			withIdempotencyRetryContext(e, "saved-action")
+			app.writeError(e, defaultOptions())
+			if output := stderr.String(); strings.Count(output, "Next: ") != 1 || !strings.Contains(output, tc.want) {
+				t.Fatal(output)
 			}
 		})
 	}

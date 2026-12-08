@@ -1316,7 +1316,7 @@ func TestEveryPaginatedCommandExecutesAllPages(t *testing.T) {
 				collection, _ = lookupPath(envelope, "data.entries")
 			}
 			data, _ := collection.([]any)
-			if len(data) != 2 || envelope["next_page_token"] != "" {
+			if _, hasToken := envelope["next_page_token"]; len(data) != 2 || hasToken {
 				t.Fatalf("combined pagination output = %#v", envelope)
 			}
 		})

@@ -128,7 +128,10 @@ func TestTimelineAllPreservesEnvelopeAndCollectsEntries(t *testing.T) {
 					t.Fatalf("entry order: %#v", entries)
 				}
 			}
-			for path, want := range map[string]any{"data.resource_id": "pi_test", "data.resource_type": "payment_intent", "data.environment_id": "env_test", "data.test": true, "next_page_token": "", "request_id": "req_00000000000000000000000002"} {
+			if _, hasToken := lookupPath(result, "next_page_token"); hasToken {
+				t.Fatal(result)
+			}
+			for path, want := range map[string]any{"data.resource_id": "pi_test", "data.resource_type": "payment_intent", "data.environment_id": "env_test", "data.test": true, "request_id": "req_00000000000000000000000002"} {
 				if got, _ := lookupPath(result, path); got != want {
 					t.Errorf("%s = %#v, want %#v", path, got, want)
 				}
