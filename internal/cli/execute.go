@@ -435,7 +435,7 @@ func (a *App) executeAllPages(ctx context.Context, cmd *Command, opts Options, r
 				candidate["data"] = candidateCollection
 			}
 			if opts.Limit == 0 {
-				candidate["next_page_token"] = ""
+				delete(candidate, "next_page_token")
 			}
 			if e := check(candidate, pages); e != nil {
 				return nil, e
@@ -457,7 +457,7 @@ func (a *App) executeAllPages(ctx context.Context, cmd *Command, opts Options, r
 	}
 	collection[collectionField] = combined
 	if opts.Limit == 0 {
-		last["next_page_token"] = ""
+		delete(last, "next_page_token")
 	}
 	return last, nil
 }

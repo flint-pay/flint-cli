@@ -716,27 +716,36 @@ func withIdempotencyRetryContext(err *CLIError, idempotencyKey string) *CLIError
 		err.Details = details
 		return err
 	}
+	serverRemediation, _ := details["remediation"].(map[string]any)
 	remediation, _ := target["remediation"].(map[string]any)
-	if remediation == nil {
-		remediation = map[string]any{}
-	} else {
-		remediation = copyMap(remediation)
-	}
-	actions, _ := remediation["next_actions"].([]any)
 	retry := remediationRetry(details["remediation"])
 	if details["remediation"] == nil {
 		retry = remediationRetry(target["remediation"])
+	}
+	if retry == "after_refresh" {
+		serverSteps, _ := serverRemediation["next_steps"].(string)
+		nestedSteps, _ := remediation["next_steps"].(string)
+		if strings.TrimSpace(serverSteps) != "" || strings.TrimSpace(nestedSteps) != "" {
+			err.Details = details
+			return err
+		}
 	}
 	message := idempotencyRetryAdvice(retry, idempotencyKey)
 	if message == "" {
 		err.Details = details
 		return err
 	}
+	actions, _ := remediation["next_actions"].([]any)
 	for _, action := range actions {
 		if next, ok := action.(map[string]any); ok && next["reason_message"] == message {
 			err.Details = details
 			return err
 		}
+	}
+	if remediation == nil {
+		remediation = map[string]any{}
+	} else {
+		remediation = copyMap(remediation)
 	}
 	remediation["next_actions"] = append(append([]any(nil), actions...), map[string]any{"reason_message": message})
 	target["remediation"] = remediation
