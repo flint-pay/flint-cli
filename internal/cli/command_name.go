@@ -62,6 +62,8 @@ func commandName(doc *openAPIDocument, path, method string, operation openAPIOpe
 		return nouns[0] + ".list-keys", "collection", nil
 	case "removeLicenseKeyPoolKeys":
 		return nouns[0] + ".remove-keys", "action", nil
+	case "createReturnResolutionPaymentLink":
+		return strings.Join(append(nouns, "create"), "."), "singleton", nil
 	}
 	last := segments[len(segments)-1]
 	kind, verb := "singleton", ""

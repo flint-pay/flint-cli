@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0
+
+- The CLI and its local MCP server send `Flint-Version: 2026-12-14`, the stable API baseline. The server must support this date.
+- The command catalog includes the latest stable API operations, including guest exchange payment links. Run `flint help` to see the commands available for your credentials.
+- Completed lists fetched with `--all` omit `next_page_token`. Check for that field before trying to continue a list.
+
 ## 0.24.1-beta.1
 
 Install this CLI prerelease with `npm install -g @flintpay/cli@0.24.1-beta.1`.

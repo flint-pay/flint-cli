@@ -1304,7 +1304,10 @@ func TestEveryPaginatedCommandExecutesAllPages(t *testing.T) {
 				argv = append(argv, "--live")
 			}
 			exit := app.Run(argv)
-			if exit != ExitOK || stderr.Len() != 0 || resourceCalls != 2 {
+			unexpectedStderr := slices.ContainsFunc(strings.Split(strings.TrimSpace(stderr.String()), "\n"), func(line string) bool {
+				return line != "" && !strings.HasPrefix(line, "Note: ")
+			})
+			if exit != ExitOK || unexpectedStderr || resourceCalls != 2 {
 				t.Fatalf("argv=%v exit=%d calls=%d stdout=%s stderr=%s", argv, exit, resourceCalls, stdout, stderr)
 			}
 			var envelope map[string]any
@@ -1610,9 +1613,15 @@ func historyReferenceOptions(t *testing.T, registry *Registry, command *Command,
 	return options
 }
 
-// Confirmation credentials are exclusive in the public API contract.
-func skipExhaustiveConfirmationFlag(command *Command, argument Arg) bool {
-	return command.CanonicalName == "payment-intents.confirm" && (argument.Name == "payment_method_id" || argument.Name == "payment_source_token")
+func skipExhaustiveUnionFlag(command *Command, argument Arg) bool {
+	switch command.CanonicalName {
+	case "payment-intents.confirm":
+		return argument.Name == "payment_method_id" || argument.Name == "payment_source_token"
+	case "checkout-sessions.create":
+		// The wire fixture exercises the quick-pay branch.
+		return slices.Contains([]string{"order_id", "invoice_id", "invoice_schedule_entry_id", "return_resolution_id", "subscription_plan_id", "type"}, argument.Name)
+	}
+	return false
 }
 
 func historyQualifierForPrefix(prefix string) string {
@@ -1666,7 +1675,7 @@ func useExhaustiveCredential(t *testing.T, command *Command) {
 func exhaustiveRemoteInvocation(command *Command) []string {
 	argv := append([]string(nil), command.Path[1:]...)
 	for _, argument := range command.Arguments {
-		if skipExhaustiveConfirmationFlag(command, argument) || generatedBodyArgument(argument) {
+		if skipExhaustiveUnionFlag(command, argument) || generatedBodyArgument(argument) {
 			continue
 		}
 		if command.CanonicalName == "payment-intents.create" && argument.Name == "order" {
@@ -1710,7 +1719,7 @@ func assertExhaustiveRequest(t *testing.T, command *Command, request *exhaustive
 		wantPath = "/v1/payment-intents"
 	}
 	for _, argument := range command.Arguments {
-		if skipExhaustiveConfirmationFlag(command, argument) || generatedBodyArgument(argument) {
+		if skipExhaustiveUnionFlag(command, argument) || generatedBodyArgument(argument) {
 			continue
 		}
 		if argument.Positional == 0 || command.CanonicalName == "api" {
@@ -1745,7 +1754,7 @@ func assertExhaustiveRequest(t *testing.T, command *Command, request *exhaustive
 	}
 
 	for _, argument := range command.Arguments {
-		if skipExhaustiveConfirmationFlag(command, argument) || generatedBodyArgument(argument) {
+		if skipExhaustiveUnionFlag(command, argument) || generatedBodyArgument(argument) {
 			continue
 		}
 		if argument.Query == "" {
@@ -1791,7 +1800,7 @@ func assertExhaustiveRequest(t *testing.T, command *Command, request *exhaustive
 	}
 	hasInput := false
 	for _, argument := range command.Arguments {
-		if skipExhaustiveConfirmationFlag(command, argument) || generatedBodyArgument(argument) {
+		if skipExhaustiveUnionFlag(command, argument) || generatedBodyArgument(argument) {
 			continue
 		}
 		if argument.Name == "input" {

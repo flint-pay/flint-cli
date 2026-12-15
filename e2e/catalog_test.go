@@ -248,6 +248,9 @@ func builtInputBody(t *testing.T, bin string, command *cli.Command) string {
 	if command.CanonicalName == "orders.pay" {
 		return `{}` // --payment-source-token supplies the whole body.
 	}
+	if command.CanonicalName == "checkout-sessions.create" {
+		return `{"type":"quick_pay"}` // The invocation supplies the quick-pay item fields.
+	}
 	if command.CanonicalName == "payment-links.update" {
 		return `{"expected_version":1,"line_items":[{"type":"custom_fixed","name":"Consulting","unit_price_money":{"amount":1000,"currency":"USD"}}]}`
 	}
@@ -268,7 +271,7 @@ func builtInputBody(t *testing.T, bin string, command *cli.Command) string {
 			delete(body, "payment_method_id")
 		}
 		for _, argument := range command.Arguments {
-			if generatedBodyArgument(argument) {
+			if omitBuiltFixtureArgument(command, argument) {
 				continue
 			}
 			if command.CanonicalName == "payment-intents.confirm" && (argument.Name == "payment_method_id" || argument.Name == "payment_source_token") {
@@ -282,7 +285,7 @@ func builtInputBody(t *testing.T, bin string, command *cli.Command) string {
 	}
 	withFlags := func(body map[string]any) any {
 		for _, argument := range command.Arguments {
-			if generatedBodyArgument(argument) {
+			if omitBuiltFixtureArgument(command, argument) {
 				continue
 			}
 			if command.CanonicalName == "payment-intents.confirm" && (argument.Name == "payment_method_id" || argument.Name == "payment_source_token") {
@@ -359,7 +362,7 @@ func setBuiltBodyPath(container any, parts []string, value any) any {
 func builtRemoteInvocation(command *cli.Command) []string {
 	argv := append([]string(nil), command.Path[1:]...)
 	for _, argument := range command.Arguments {
-		if generatedBodyArgument(argument) {
+		if omitBuiltFixtureArgument(command, argument) {
 			continue
 		}
 		if command.CanonicalName == "payment-intents.confirm" && (argument.Name == "payment_method_id" || argument.Name == "payment_source_token") {
@@ -398,6 +401,15 @@ func builtRemoteInvocation(command *cli.Command) []string {
 		argv = append(argv, "--live")
 	}
 	return argv
+}
+
+func omitBuiltFixtureArgument(command *cli.Command, argument cli.Arg) bool {
+	if generatedBodyArgument(argument) {
+		return true
+	}
+	// The catalog's checkout invocation exercises the quick-pay branch.
+	return command.CanonicalName == "checkout-sessions.create" && slices.Contains(
+		[]string{"order_id", "invoice_id", "invoice_schedule_entry_id", "return_resolution_id", "subscription_plan_id", "type"}, argument.Name)
 }
 
 func builtArgumentValues(argument cli.Arg) []string {

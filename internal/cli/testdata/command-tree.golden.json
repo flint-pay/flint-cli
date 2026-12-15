@@ -14,6 +14,13 @@
     "audience": "merchant"
   },
   {
+    "name": "analytics.product-sales.list",
+    "operation_id": "listProductSales",
+    "kind": "collection",
+    "section": "merchant_resources",
+    "audience": "merchant"
+  },
+  {
     "name": "analytics.subscriptions.get",
     "operation_id": "getSubscriptionAnalytics",
     "kind": "singleton",
@@ -263,6 +270,20 @@
     "name": "checkout-sessions.list",
     "operation_id": "listCheckoutSessions",
     "kind": "collection",
+    "section": "merchant_resources",
+    "audience": "merchant"
+  },
+  {
+    "name": "checkout-sessions.mount-tokens.create",
+    "operation_id": "createCheckoutSessionMountToken",
+    "kind": "collection",
+    "section": "merchant_resources",
+    "audience": "merchant"
+  },
+  {
+    "name": "checkout-sessions.place-on-account",
+    "operation_id": "placeCheckoutSessionOnAccount",
+    "kind": "action",
     "section": "merchant_resources",
     "audience": "merchant"
   },
@@ -1509,6 +1530,13 @@
     "audience": "merchant"
   },
   {
+    "name": "imports.remove-records",
+    "operation_id": "removeImportRecords",
+    "kind": "action",
+    "section": "merchant_resources",
+    "audience": "merchant"
+  },
+  {
     "name": "imports.start",
     "operation_id": "startImport",
     "kind": "action",
@@ -2229,6 +2257,139 @@
     "audience": "merchant"
   },
   {
+    "name": "loyalty-accounts.create",
+    "operation_id": "createLoyaltyAccount",
+    "kind": "collection",
+    "section": "merchant_resources",
+    "audience": "merchant"
+  },
+  {
+    "name": "loyalty-accounts.delete",
+    "operation_id": "deleteLoyaltyAccount",
+    "kind": "item",
+    "section": "merchant_resources",
+    "audience": "merchant"
+  },
+  {
+    "name": "loyalty-accounts.get",
+    "operation_id": "getLoyaltyAccount",
+    "kind": "item",
+    "section": "merchant_resources",
+    "audience": "merchant"
+  },
+  {
+    "name": "loyalty-accounts.list",
+    "operation_id": "listLoyaltyAccounts",
+    "kind": "collection",
+    "section": "merchant_resources",
+    "audience": "merchant"
+  },
+  {
+    "name": "loyalty-accounts.update",
+    "operation_id": "updateLoyaltyAccount",
+    "kind": "item",
+    "section": "merchant_resources",
+    "audience": "merchant"
+  },
+  {
+    "name": "loyalty-programs.create",
+    "operation_id": "createLoyaltyProgram",
+    "kind": "collection",
+    "section": "merchant_resources",
+    "audience": "merchant"
+  },
+  {
+    "name": "loyalty-programs.delete",
+    "operation_id": "deleteLoyaltyProgram",
+    "kind": "item",
+    "section": "merchant_resources",
+    "audience": "merchant"
+  },
+  {
+    "name": "loyalty-programs.get",
+    "operation_id": "getLoyaltyProgram",
+    "kind": "item",
+    "section": "merchant_resources",
+    "audience": "merchant"
+  },
+  {
+    "name": "loyalty-programs.list",
+    "operation_id": "listLoyaltyPrograms",
+    "kind": "collection",
+    "section": "merchant_resources",
+    "audience": "merchant"
+  },
+  {
+    "name": "loyalty-programs.update",
+    "operation_id": "updateLoyaltyProgram",
+    "kind": "item",
+    "section": "merchant_resources",
+    "audience": "merchant"
+  },
+  {
+    "name": "loyalty-reward-previews.create",
+    "operation_id": "createLoyaltyRewardPreview",
+    "kind": "collection",
+    "section": "merchant_resources",
+    "audience": "merchant"
+  },
+  {
+    "name": "loyalty-rewards.create",
+    "operation_id": "createLoyaltyReward",
+    "kind": "collection",
+    "section": "merchant_resources",
+    "audience": "merchant"
+  },
+  {
+    "name": "loyalty-rewards.delete",
+    "operation_id": "deleteLoyaltyReward",
+    "kind": "item",
+    "section": "merchant_resources",
+    "audience": "merchant"
+  },
+  {
+    "name": "loyalty-rewards.get",
+    "operation_id": "getLoyaltyReward",
+    "kind": "item",
+    "section": "merchant_resources",
+    "audience": "merchant"
+  },
+  {
+    "name": "loyalty-rewards.list",
+    "operation_id": "listLoyaltyRewards",
+    "kind": "collection",
+    "section": "merchant_resources",
+    "audience": "merchant"
+  },
+  {
+    "name": "loyalty-rewards.update",
+    "operation_id": "updateLoyaltyReward",
+    "kind": "item",
+    "section": "merchant_resources",
+    "audience": "merchant"
+  },
+  {
+    "name": "loyalty-transactions.create",
+    "operation_id": "createLoyaltyTransaction",
+    "kind": "collection",
+    "section": "merchant_resources",
+    "audience": "merchant"
+  },
+  {
+    "name": "loyalty-transactions.get",
+    "operation_id": "getLoyaltyTransaction",
+    "kind": "item",
+    "section": "merchant_resources",
+    "audience": "merchant"
+  },
+  {
+    "name": "loyalty-transactions.list",
+    "operation_id": "listLoyaltyTransactions",
+    "kind": "collection",
+    "section": "merchant_resources",
+    "audience": "merchant"
+  },
+  {
     "name": "mcp.serve",
     "kind": "cli",
     "section": "developer_tools",
@@ -2469,6 +2630,48 @@
     "name": "me.license-keys.resend",
     "operation_id": "resendMeLicenseKey",
     "kind": "action",
+    "section": "buyer_session",
+    "audience": "buyer"
+  },
+  {
+    "name": "me.loyalty-accounts.create",
+    "operation_id": "createMeLoyaltyAccount",
+    "kind": "collection",
+    "section": "buyer_session",
+    "audience": "buyer"
+  },
+  {
+    "name": "me.loyalty-accounts.delete",
+    "operation_id": "deleteMeLoyaltyAccount",
+    "kind": "item",
+    "section": "buyer_session",
+    "audience": "buyer"
+  },
+  {
+    "name": "me.loyalty-accounts.list",
+    "operation_id": "listMeLoyaltyAccounts",
+    "kind": "collection",
+    "section": "buyer_session",
+    "audience": "buyer"
+  },
+  {
+    "name": "me.loyalty-programs.list",
+    "operation_id": "listMeLoyaltyPrograms",
+    "kind": "collection",
+    "section": "buyer_session",
+    "audience": "buyer"
+  },
+  {
+    "name": "me.loyalty-rewards.list",
+    "operation_id": "listMeLoyaltyRewards",
+    "kind": "collection",
+    "section": "buyer_session",
+    "audience": "buyer"
+  },
+  {
+    "name": "me.loyalty-transactions.list",
+    "operation_id": "listMeLoyaltyTransactions",
+    "kind": "collection",
     "section": "buyer_session",
     "audience": "buyer"
   },
@@ -2886,6 +3089,13 @@
     "audience": "merchant"
   },
   {
+    "name": "merchant.simulate",
+    "operation_id": "simulateMerchant",
+    "kind": "action",
+    "section": "merchant_resources",
+    "audience": "merchant"
+  },
+  {
     "name": "merchant.update",
     "operation_id": "updateMerchant",
     "kind": "singleton",
@@ -2958,6 +3168,48 @@
   {
     "name": "modifier-sets.update",
     "operation_id": "updateModifierSet",
+    "kind": "item",
+    "section": "merchant_resources",
+    "audience": "merchant"
+  },
+  {
+    "name": "notification-contacts.create",
+    "operation_id": "createNotificationContact",
+    "kind": "collection",
+    "section": "merchant_resources",
+    "audience": "merchant"
+  },
+  {
+    "name": "notification-contacts.delete",
+    "operation_id": "deleteNotificationContact",
+    "kind": "item",
+    "section": "merchant_resources",
+    "audience": "merchant"
+  },
+  {
+    "name": "notification-contacts.get",
+    "operation_id": "getNotificationContact",
+    "kind": "item",
+    "section": "merchant_resources",
+    "audience": "merchant"
+  },
+  {
+    "name": "notification-contacts.list",
+    "operation_id": "listNotificationContacts",
+    "kind": "collection",
+    "section": "merchant_resources",
+    "audience": "merchant"
+  },
+  {
+    "name": "notification-contacts.send-confirmation",
+    "operation_id": "sendNotificationContactConfirmation",
+    "kind": "action",
+    "section": "merchant_resources",
+    "audience": "merchant"
+  },
+  {
+    "name": "notification-contacts.update",
+    "operation_id": "updateNotificationContact",
     "kind": "item",
     "section": "merchant_resources",
     "audience": "merchant"
@@ -3649,6 +3901,13 @@
     "audience": "merchant"
   },
   {
+    "name": "payment-methods.simulate",
+    "operation_id": "simulatePaymentMethod",
+    "kind": "action",
+    "section": "merchant_resources",
+    "audience": "merchant"
+  },
+  {
     "name": "payment-reviews.approve",
     "operation_id": "approvePaymentReview",
     "kind": "action",
@@ -4090,6 +4349,13 @@
     "audience": "merchant"
   },
   {
+    "name": "refund-previews.create",
+    "operation_id": "createRefundPreview",
+    "kind": "collection",
+    "section": "merchant_resources",
+    "audience": "merchant"
+  },
+  {
     "name": "refunds.create",
     "operation_id": "createRefund",
     "kind": "collection",
@@ -4387,6 +4653,13 @@
     "name": "return-resolutions.list",
     "operation_id": "listReturnResolutions",
     "kind": "collection",
+    "section": "merchant_resources",
+    "audience": "merchant"
+  },
+  {
+    "name": "return-resolutions.payment-link.create",
+    "operation_id": "createReturnResolutionPaymentLink",
+    "kind": "singleton",
     "section": "merchant_resources",
     "audience": "merchant"
   },
