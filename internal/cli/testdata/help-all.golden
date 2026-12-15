@@ -76,6 +76,7 @@ Developer tools:
 Merchant resources:
   flint analytics overview get                                      Get analytics overview
   flint analytics payment-volume-timeseries get                     Get payment volume timeseries
+  flint analytics product-sales list                                List product sales
   flint analytics subscriptions get                                 Get subscription analytics
   flint api-keys create                                             Create an API key
   flint api-keys get <api_key_id>                                   Get an API key
@@ -104,6 +105,8 @@ Merchant resources:
   flint checkout-sessions customer-verifications list <checkout_session_id> List checkout verification code requests
   flint checkout-sessions get <checkout_session_id>                 Get checkout session
   flint checkout-sessions list                                      List checkout sessions
+  flint checkout-sessions mount-tokens create <checkout_session_id> Create a checkout mount token
+  flint checkout-sessions place-on-account <checkout_session_id>    Place checkout session on account
   flint checkout-sessions update <checkout_session_id>              Update checkout session
   flint credit-notes allocations create <credit_note_id>            Allocate credit note
   flint credit-notes allocations get <credit_note_id> <credit_note_allocation_id> Get credit note allocation
@@ -270,6 +273,7 @@ Merchant resources:
   flint imports entries list <import_id>                            List import entries
   flint imports get <import_id>                                     Get an import
   flint imports list                                                List imports
+  flint imports remove-records <import_id>                          Remove records created by an import
   flint imports start <import_id>                                   Start an import
   flint inventory-adjustments create                                Create inventory adjustment
   flint inventory-adjustments get <inventory_adjustment_id>         Get inventory adjustment
@@ -371,6 +375,25 @@ Merchant resources:
   flint locations get <location_id>                                 Get location
   flint locations list                                              List locations
   flint locations update <location_id>                              Update location
+  flint loyalty-accounts create                                     Create a loyalty account
+  flint loyalty-accounts delete <loyalty_account_id>                Archive a loyalty account
+  flint loyalty-accounts get <loyalty_account_id>                   Get a loyalty account
+  flint loyalty-accounts list                                       List loyalty accounts
+  flint loyalty-accounts update <loyalty_account_id>                Update a loyalty account
+  flint loyalty-programs create                                     Create a loyalty program
+  flint loyalty-programs delete <loyalty_program_id>                Archive a loyalty program
+  flint loyalty-programs get <loyalty_program_id>                   Get a loyalty program
+  flint loyalty-programs list                                       List loyalty programs
+  flint loyalty-programs update <loyalty_program_id>                Update a loyalty program
+  flint loyalty-reward-previews create                              Preview loyalty rewards
+  flint loyalty-rewards create                                      Create a loyalty reward
+  flint loyalty-rewards delete <loyalty_reward_id>                  Archive a loyalty reward
+  flint loyalty-rewards get <loyalty_reward_id>                     Get a loyalty reward
+  flint loyalty-rewards list                                        List loyalty rewards
+  flint loyalty-rewards update <loyalty_reward_id>                  Update a loyalty reward
+  flint loyalty-transactions create                                 Post a loyalty transaction
+  flint loyalty-transactions get <loyalty_transaction_id>           Get a loyalty transaction
+  flint loyalty-transactions list                                   List loyalty transactions
   flint merchant-account-session-refreshes create                   Refresh merchant account session
   flint merchant-account-sessions create                            Create merchant account session
   flint merchant-billing-balances get <merchant_billing_balance_id> Get a merchant billing balance
@@ -379,6 +402,7 @@ Merchant resources:
   flint merchant-billing-invoices get <merchant_billing_invoice_id> Get a merchant billing invoice
   flint merchant-billing-invoices list                              List merchant billing invoices
   flint merchant get                                                Get merchant
+  flint merchant simulate                                           Simulate a payment account disconnect or reconnect
   flint merchant update                                             Update merchant
   flint modifier-groups create                                      Create modifier group
   flint modifier-groups delete <modifier_group_id>                  Retire modifier group
@@ -390,6 +414,12 @@ Merchant resources:
   flint modifier-sets get <modifier_set_id>                         Get modifier set
   flint modifier-sets list                                          List modifier sets
   flint modifier-sets update <modifier_set_id>                      Update modifier set
+  flint notification-contacts create                                Create a notification contact
+  flint notification-contacts delete <notification_contact_id>      Delete a notification contact
+  flint notification-contacts get <notification_contact_id>         Get a notification contact
+  flint notification-contacts list                                  List notification contacts
+  flint notification-contacts send-confirmation <notification_contact_id> Send a notification contact confirmation
+  flint notification-contacts update <notification_contact_id>      Update a notification contact
   flint onboarding access-links create                              Create an onboarding access link
   flint onboarding advance                                          Advance onboarding flow
   flint onboarding start                                            Start onboarding flow
@@ -470,6 +500,7 @@ Merchant resources:
   flint payment-methods delete <payment_method_id>                  Delete a payment method
   flint payment-methods get <payment_method_id>                     Get payment method
   flint payment-methods list                                        List payment methods
+  flint payment-methods simulate                                    Simulate an imported payment method
   flint payment-reviews approve <payment_review_id>                 Approve a payment review
   flint payment-reviews decline <payment_review_id>                 Decline a payment review
   flint payment-reviews get <payment_review_id>                     Get a payment review
@@ -533,6 +564,7 @@ Merchant resources:
   flint readers list                                                List readers
   flint readers simulate <reader_id>                                Simulate a card on a reader
   flint readers update <reader_id>                                  Update a reader
+  flint refund-previews create                                      Preview an order refund
   flint refunds create                                              Create refund
   flint refunds get <refund_id>                                     Get refund
   flint refunds list                                                List refunds
@@ -573,6 +605,7 @@ Merchant resources:
   flint return-resolutions create                                   Create return resolution
   flint return-resolutions get <return_resolution_id>               Get return resolution
   flint return-resolutions list                                     List return resolutions
+  flint return-resolutions payment-link create <return_resolution_id> Create an exchange payment link
   flint return-resolutions release <return_resolution_id>           Release return resolution
   flint return-resolutions retry <return_resolution_id>             Retry return resolution
   flint return-resolutions update <return_resolution_id>            Update return resolution
@@ -745,6 +778,12 @@ Buyer session:
   flint me license-key-activations release <license_key_activation_id> Release the buyer's license key activation
   flint me license-keys list                                        List the buyer's license keys
   flint me license-keys resend <license_key_id>                     Resend the buyer's license key email
+  flint me loyalty-accounts create                                  Join a loyalty program
+  flint me loyalty-accounts delete <loyalty_account_id>             Leave a loyalty program
+  flint me loyalty-accounts list                                    List the buyer's loyalty accounts
+  flint me loyalty-programs list                                    List loyalty programs
+  flint me loyalty-rewards list                                     List active loyalty rewards
+  flint me loyalty-transactions list                                List the buyer's loyalty transactions
   flint me orders activities list <order_id>                        List activity for one of the current buyer's orders
   flint me orders get <order_id>                                    Get one of the current buyer's orders
   flint me orders list                                              List the current buyer's orders

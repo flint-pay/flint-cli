@@ -45,6 +45,9 @@ func exhaustiveInputBody(t testing.TB, command *Command) map[string]any {
 		// --payment-source-token supplies the whole confirm_payment_intents body.
 		return map[string]any{}
 	}
+	if command.CanonicalName == "checkout-sessions.create" {
+		return map[string]any{"type": "quick_pay"}
+	}
 	if command.CanonicalName == "payment-links.update" {
 		// Editing a custom line needs its complete patch and the parent fence.
 		return map[string]any{"expected_version": 1, "line_items": []any{map[string]any{
@@ -82,7 +85,7 @@ func exhaustiveInputBody(t testing.TB, command *Command) map[string]any {
 			if generatedBodyArgument(arg) {
 				continue
 			}
-			if skipExhaustiveConfirmationFlag(command, arg) {
+			if skipExhaustiveUnionFlag(command, arg) {
 				continue
 			}
 			if arg.BodyPath == "" || arg.Name == "input" || arg.Positional > 0 || arg.Query != "" || (command.CanonicalName == "payment-intents.create" && arg.Name == "order") {

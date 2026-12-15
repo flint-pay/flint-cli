@@ -38,6 +38,12 @@ Commands:
   license-key-activations release <license_key_activation_id> Release the buyer's license key activation (customer session secret) POST /v1/me/license-key-activations/{license_key_activation_id}/release
   license-keys list                            List the buyer's license keys (customer session secret) GET /v1/me/license-keys
   license-keys resend <license_key_id>         Resend the buyer's license key email (customer session secret) POST /v1/me/license-keys/{license_key_id}/resend
+  loyalty-accounts create                      Join a loyalty program (customer session secret) POST /v1/me/loyalty-accounts
+  loyalty-accounts delete <loyalty_account_id> Leave a loyalty program (customer session secret) DELETE /v1/me/loyalty-accounts/{loyalty_account_id}
+  loyalty-accounts list                        List the buyer's loyalty accounts (customer session secret) GET /v1/me/loyalty-accounts
+  loyalty-programs list                        List loyalty programs (customer session secret) GET /v1/me/loyalty-programs
+  loyalty-rewards list                         List active loyalty rewards (customer session secret) GET /v1/me/loyalty-rewards
+  loyalty-transactions list                    List the buyer's loyalty transactions (customer session secret) GET /v1/me/loyalty-transactions
   orders activities list <order_id>            List activity for one of the current buyer's orders (customer session secret) GET /v1/me/orders/{order_id}/activities
   orders get <order_id>                        Get one of the current buyer's orders (customer session secret) GET /v1/me/orders/{order_id}
   orders list                                  List the current buyer's orders (customer session secret) GET /v1/me/orders

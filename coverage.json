@@ -19,6 +19,15 @@
   },
   {
     "method": "GET",
+    "path": "/v1/analytics/product-sales",
+    "operation_id": "listProductSales",
+    "classification": "resource",
+    "commands": [
+      "analytics.product-sales.list"
+    ]
+  },
+  {
+    "method": "GET",
     "path": "/v1/analytics/subscriptions",
     "operation_id": "getSubscriptionAnalytics",
     "classification": "resource",
@@ -303,6 +312,24 @@
     "classification": "resource",
     "commands": [
       "checkout-sessions.customer-verifications.confirm"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/v1/checkout-sessions/{checkout_session_id}/mount-tokens",
+    "operation_id": "createCheckoutSessionMountToken",
+    "classification": "resource",
+    "commands": [
+      "checkout-sessions.mount-tokens.create"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/v1/checkout-sessions/{checkout_session_id}/place-on-account",
+    "operation_id": "placeCheckoutSessionOnAccount",
+    "classification": "resource",
+    "commands": [
+      "checkout-sessions.place-on-account"
     ]
   },
   {
@@ -1810,6 +1837,15 @@
   },
   {
     "method": "POST",
+    "path": "/v1/imports/{import_id}/remove-records",
+    "operation_id": "removeImportRecords",
+    "classification": "resource",
+    "commands": [
+      "imports.remove-records"
+    ]
+  },
+  {
+    "method": "POST",
     "path": "/v1/imports/{import_id}/start",
     "operation_id": "startImport",
     "classification": "resource",
@@ -2719,6 +2755,177 @@
   },
   {
     "method": "GET",
+    "path": "/v1/loyalty-accounts",
+    "operation_id": "listLoyaltyAccounts",
+    "classification": "resource",
+    "commands": [
+      "loyalty-accounts.list"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/v1/loyalty-accounts",
+    "operation_id": "createLoyaltyAccount",
+    "classification": "resource",
+    "commands": [
+      "loyalty-accounts.create"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/v1/loyalty-accounts/{loyalty_account_id}",
+    "operation_id": "deleteLoyaltyAccount",
+    "classification": "resource",
+    "commands": [
+      "loyalty-accounts.delete"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/loyalty-accounts/{loyalty_account_id}",
+    "operation_id": "getLoyaltyAccount",
+    "classification": "resource",
+    "commands": [
+      "loyalty-accounts.get"
+    ]
+  },
+  {
+    "method": "PATCH",
+    "path": "/v1/loyalty-accounts/{loyalty_account_id}",
+    "operation_id": "updateLoyaltyAccount",
+    "classification": "resource",
+    "commands": [
+      "loyalty-accounts.update"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/loyalty-programs",
+    "operation_id": "listLoyaltyPrograms",
+    "classification": "resource",
+    "commands": [
+      "loyalty-programs.list"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/v1/loyalty-programs",
+    "operation_id": "createLoyaltyProgram",
+    "classification": "resource",
+    "commands": [
+      "loyalty-programs.create"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/v1/loyalty-programs/{loyalty_program_id}",
+    "operation_id": "deleteLoyaltyProgram",
+    "classification": "resource",
+    "commands": [
+      "loyalty-programs.delete"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/loyalty-programs/{loyalty_program_id}",
+    "operation_id": "getLoyaltyProgram",
+    "classification": "resource",
+    "commands": [
+      "loyalty-programs.get"
+    ]
+  },
+  {
+    "method": "PATCH",
+    "path": "/v1/loyalty-programs/{loyalty_program_id}",
+    "operation_id": "updateLoyaltyProgram",
+    "classification": "resource",
+    "commands": [
+      "loyalty-programs.update"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/v1/loyalty-reward-previews",
+    "operation_id": "createLoyaltyRewardPreview",
+    "classification": "resource",
+    "commands": [
+      "loyalty-reward-previews.create"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/loyalty-rewards",
+    "operation_id": "listLoyaltyRewards",
+    "classification": "resource",
+    "commands": [
+      "loyalty-rewards.list"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/v1/loyalty-rewards",
+    "operation_id": "createLoyaltyReward",
+    "classification": "resource",
+    "commands": [
+      "loyalty-rewards.create"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/v1/loyalty-rewards/{loyalty_reward_id}",
+    "operation_id": "deleteLoyaltyReward",
+    "classification": "resource",
+    "commands": [
+      "loyalty-rewards.delete"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/loyalty-rewards/{loyalty_reward_id}",
+    "operation_id": "getLoyaltyReward",
+    "classification": "resource",
+    "commands": [
+      "loyalty-rewards.get"
+    ]
+  },
+  {
+    "method": "PATCH",
+    "path": "/v1/loyalty-rewards/{loyalty_reward_id}",
+    "operation_id": "updateLoyaltyReward",
+    "classification": "resource",
+    "commands": [
+      "loyalty-rewards.update"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/loyalty-transactions",
+    "operation_id": "listLoyaltyTransactions",
+    "classification": "resource",
+    "commands": [
+      "loyalty-transactions.list"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/v1/loyalty-transactions",
+    "operation_id": "createLoyaltyTransaction",
+    "classification": "resource",
+    "commands": [
+      "loyalty-transactions.create"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/loyalty-transactions/{loyalty_transaction_id}",
+    "operation_id": "getLoyaltyTransaction",
+    "classification": "resource",
+    "commands": [
+      "loyalty-transactions.get"
+    ]
+  },
+  {
+    "method": "GET",
     "path": "/v1/me",
     "operation_id": "getMe",
     "classification": "resource",
@@ -3044,6 +3251,60 @@
     "classification": "resource",
     "commands": [
       "me.license-keys.resend"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/me/loyalty-accounts",
+    "operation_id": "listMeLoyaltyAccounts",
+    "classification": "resource",
+    "commands": [
+      "me.loyalty-accounts.list"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/v1/me/loyalty-accounts",
+    "operation_id": "createMeLoyaltyAccount",
+    "classification": "resource",
+    "commands": [
+      "me.loyalty-accounts.create"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/v1/me/loyalty-accounts/{loyalty_account_id}",
+    "operation_id": "deleteMeLoyaltyAccount",
+    "classification": "resource",
+    "commands": [
+      "me.loyalty-accounts.delete"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/me/loyalty-programs",
+    "operation_id": "listMeLoyaltyPrograms",
+    "classification": "resource",
+    "commands": [
+      "me.loyalty-programs.list"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/me/loyalty-rewards",
+    "operation_id": "listMeLoyaltyRewards",
+    "classification": "resource",
+    "commands": [
+      "me.loyalty-rewards.list"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/me/loyalty-transactions",
+    "operation_id": "listMeLoyaltyTransactions",
+    "classification": "resource",
+    "commands": [
+      "me.loyalty-transactions.list"
     ]
   },
   {
@@ -3578,6 +3839,15 @@
     ]
   },
   {
+    "method": "POST",
+    "path": "/v1/merchant/simulate",
+    "operation_id": "simulateMerchant",
+    "classification": "resource",
+    "commands": [
+      "merchant.simulate"
+    ]
+  },
+  {
     "method": "GET",
     "path": "/v1/modifier-groups",
     "operation_id": "listModifierGroups",
@@ -3665,6 +3935,60 @@
     "classification": "resource",
     "commands": [
       "modifier-sets.update"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/notification-contacts",
+    "operation_id": "listNotificationContacts",
+    "classification": "resource",
+    "commands": [
+      "notification-contacts.list"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/v1/notification-contacts",
+    "operation_id": "createNotificationContact",
+    "classification": "resource",
+    "commands": [
+      "notification-contacts.create"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/v1/notification-contacts/{notification_contact_id}",
+    "operation_id": "deleteNotificationContact",
+    "classification": "resource",
+    "commands": [
+      "notification-contacts.delete"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/notification-contacts/{notification_contact_id}",
+    "operation_id": "getNotificationContact",
+    "classification": "resource",
+    "commands": [
+      "notification-contacts.get"
+    ]
+  },
+  {
+    "method": "PATCH",
+    "path": "/v1/notification-contacts/{notification_contact_id}",
+    "operation_id": "updateNotificationContact",
+    "classification": "resource",
+    "commands": [
+      "notification-contacts.update"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/v1/notification-contacts/{notification_contact_id}/send-confirmation",
+    "operation_id": "sendNotificationContactConfirmation",
+    "classification": "resource",
+    "commands": [
+      "notification-contacts.send-confirmation"
     ]
   },
   {
@@ -4581,6 +4905,15 @@
     ]
   },
   {
+    "method": "POST",
+    "path": "/v1/payment-methods/simulate",
+    "operation_id": "simulatePaymentMethod",
+    "classification": "resource",
+    "commands": [
+      "payment-methods.simulate"
+    ]
+  },
+  {
     "method": "DELETE",
     "path": "/v1/payment-methods/{payment_method_id}",
     "operation_id": "deletePaymentMethod",
@@ -5166,6 +5499,15 @@
     ]
   },
   {
+    "method": "POST",
+    "path": "/v1/refund-previews",
+    "operation_id": "createRefundPreview",
+    "classification": "resource",
+    "commands": [
+      "refund-previews.create"
+    ]
+  },
+  {
     "method": "GET",
     "path": "/v1/refunds",
     "operation_id": "listRefunds",
@@ -5559,6 +5901,15 @@
     "classification": "resource",
     "commands": [
       "return-resolutions.confirm"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/v1/return-resolutions/{return_resolution_id}/payment-link",
+    "operation_id": "createReturnResolutionPaymentLink",
+    "classification": "resource",
+    "commands": [
+      "return-resolutions.payment-link.create"
     ]
   },
   {

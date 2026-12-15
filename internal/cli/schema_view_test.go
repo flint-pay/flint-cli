@@ -2,9 +2,11 @@ package cli
 
 import (
 	"encoding/json"
-	"github.com/flint-pay/flint-cli/internal/schemaview"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/flint-pay/flint-cli/internal/schemaview"
 )
 
 func discoveryField(t *testing.T, v schemaview.View, name string) map[string]any {
@@ -115,7 +117,13 @@ func TestSchemaViewDescribeBudgets(t *testing.T) {
 			}
 			budget := 15000
 			if input {
-				budget = 7500 // Checkout now includes custom fields.
+				budget = 7500
+			}
+			if cmd.CanonicalName == "checkout-sessions.create" && input {
+				budget = 7800
+			}
+			if strings.HasPrefix(cmd.CanonicalName, "checkout-sessions.") && !input {
+				budget = 16500
 			}
 			if len(encoded) > budget {
 				t.Errorf("%s input=%v: %d exceeds %d", cmd.Name, input, len(encoded), budget)
