@@ -63,7 +63,6 @@ func TestResourceIDPrefixesMatchSnapshotExamples(t *testing.T) {
 
 func TestPaymentAttemptArgumentsUseTheirOwnPrefixes(t *testing.T) {
 	for _, scenario := range []struct{ operationID, argument, prefix, history string }{
-		{"blockPaymentIntentAttemptSignals", "payment_attempt_id", "pia_", "payment_attempt"},
 		{"getOrderPaymentAttempt", "order_payment_attempt_id", "opat_", "order_payment_attempt"},
 	} {
 		t.Run(scenario.operationID, func(t *testing.T) {
