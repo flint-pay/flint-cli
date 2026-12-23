@@ -2949,12 +2949,12 @@
       "additionalProperties": {
        "$ref": "#/components/schemas/SignedMoney"
       },
-      "description": "Signed available amounts grouped by balance source type. Keys are an open set; US accounts use card and bank_account. When supplied as a complete breakdown, entries sum to available_money. Active payout holds reduce both available_money and one source entry by the same amount. A payout with no recorded source type uses card. A hold whose source is absent from the map uses the largest source amount, with ties broken by source name.",
+      "description": "Signed available amounts grouped by balance source type. Keys are an open set. US accounts use `card` and `bank_account`. A complete breakdown adds up to `available_money`. Funds set aside for a payout reduce `available_money` and the payout's source amount by the same amount. If a payout has no recorded source type, Flint uses `card`. If that source is absent from the breakdown, Flint deducts from the largest source amount, breaking ties by source name.",
       "type": "object"
      },
      "available_money": {
       "$ref": "#/components/schemas/SignedMoney",
-      "description": "Signed amount available for payouts after active payout holds and funded reserve amounts are deducted. Separate from pending_money, reserve_money, and held_money."
+      "description": "Signed amount available for payouts. Excludes `reserve_money` and `held_money`. Separate from `pending_money`."
      },
      "balance_id": {
       "description": "Stable identifier of this currency's balance.",
@@ -2971,7 +2971,7 @@
      },
      "held_money": {
       "$ref": "#/components/schemas/Money",
-      "description": "Funds set aside under active payout holds. These funds are excluded from available_money."
+      "description": "Funds set aside for payouts that haven't been debited from your balance yet. They aren't payable and aren't included in `available_money`."
      },
      "merchant_id": {
       "description": "Merchant whose balance this is.",
@@ -94926,7 +94926,7 @@
         "const": null
        }
       ],
-      "description": "The routing source evaluated for the catalog item, payment link, or shop. For an evaluated policy, `inventory_allocation_policy_revision_id` names the revision used. `null` on buyer and unauthenticated reads, when no routing source applies, or when Flint could not select one."
+      "description": "The routing source evaluated for the catalog item, payment link, or shop. For an evaluated policy, `inventory_allocation_policy_revision_id` names the revision used. `null` when the read is by a buyer or unauthenticated caller, no routing source applies, or Flint could not select one."
      },
      "status": {
       "description": "Whether the line has stock or can be backordered.",
