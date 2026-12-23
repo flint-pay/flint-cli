@@ -5,6 +5,7 @@
 - **Breaking:** flags follow the API's December 2026 request names. For example, `customer-sessions create` takes `--scopes` instead of `--capabilities`, and `orders gift-cards create` takes `--gift-card-id` instead of `--store-credit-id`. The [migration guide](docs/migrating-2.0.md) lists every renamed and removed flag. The API refuses the old names, so CLI 1.0.0 can't send these inputs.
 - **Breaking:** `flint payment-intents attempts block-signals` is removed. Add entries to the default block lists with `flint risk-lists items create`.
 - `flint gift-cards lookup` returns a card in any status, including pending, frozen and closed cards. A frozen card can carry a positive `available_money`, so check that `status` is `active` before you accept a card as payment.
+- Set a live shop's address with `flint shops create --handle` or `flint shops update --handle`.
 - The embedded API snapshot matches the current public API.
 
 ## 1.0.0

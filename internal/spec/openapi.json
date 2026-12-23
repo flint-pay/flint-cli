@@ -2954,7 +2954,7 @@
      },
      "available_money": {
       "$ref": "#/components/schemas/SignedMoney",
-      "description": "Signed amount available for payouts after active payout holds are deducted. Separate from pending_money, reserve_money, and held_money."
+      "description": "Signed amount available for payouts after active payout holds and funded reserve amounts are deducted. Separate from pending_money, reserve_money, and held_money."
      },
      "balance_id": {
       "description": "Stable identifier of this currency's balance.",
@@ -2971,7 +2971,7 @@
      },
      "held_money": {
       "$ref": "#/components/schemas/Money",
-      "description": "Funds set aside for payouts you created that haven't been debited from your balance yet. They aren't payable and aren't included in `available_money`."
+      "description": "Funds set aside under active payout holds. These funds are excluded from available_money."
      },
      "merchant_id": {
       "description": "Merchant whose balance this is.",
@@ -3001,7 +3001,7 @@
      },
      "reserve": {
       "$ref": "#/components/schemas/BalanceReserve",
-      "description": "Flint-managed reserve details at observed_at. Omitted when there is no active policy or remaining reserve funds."
+      "description": "Current Flint-managed reserve terms and the funds held from the balance observation. Omitted when there is no active policy or remaining reserve funds."
      },
      "reserve_money": {
       "$ref": "#/components/schemas/Money",
@@ -3139,7 +3139,7 @@
       ],
       "type": "string",
       "x-enum-descriptions": [
-       "A specified amount is set aside until the scheduled release instant.",
+       "Available funds up to a specified amount are set aside until the scheduled release instant.",
        "A percentage of each eligible payment is held for a specified number of days."
       ],
       "x-flint-enum-kind": "extensible"
@@ -3180,7 +3180,7 @@
       ],
       "type": "string",
       "x-enum-descriptions": [
-       "A specified amount is set aside until the scheduled release instant."
+       "Available funds up to a specified amount are set aside until the scheduled release instant."
       ],
       "x-flint-enum-kind": "extensible"
      }
@@ -3567,7 +3567,7 @@
     "type": "object"
    },
    "BrandingSettings": {
-    "description": "A merchant's branding settings: colors, corner radius, and font family. Checkout uses them as its default theme.",
+    "description": "A merchant's branding settings. Checkout uses them as its default theme.",
     "properties": {
      "accent_color": {
       "description": "A hex color in the form #RRGGBB, such as #1A73E8.",
@@ -3599,6 +3599,19 @@
       ],
       "x-flint-enum-kind": "extensible"
      },
+     "header_style": {
+      "description": "How hosted checkout, payment links, and shops show the merchant in the header. Stored settings omit it when unset. Effective settings default to icon_and_name.",
+      "enum": [
+       "icon_and_name",
+       "logo"
+      ],
+      "type": "string",
+      "x-enum-descriptions": [
+       "Show a compact mark with the business name.",
+       "Show the logo by itself when available."
+      ],
+      "x-flint-enum-kind": "extensible"
+     },
      "primary_color": {
       "description": "A hex color in the form #RRGGBB, such as #1A73E8.",
       "type": "string"
@@ -3612,7 +3625,7 @@
    },
    "BrandingSettingsInput": {
     "additionalProperties": false,
-    "description": "Branding values to change when updating settings. Send null for a color or `font_family` to clear it.",
+    "description": "Patch object: fields you send are applied, fields you omit are unchanged. Send null for a color, `font_family`, or `header_style` to clear it.",
     "properties": {
      "accent_color": {
       "description": "A hex color in the form #RRGGBB, such as #1A73E8. Send null to clear it.",
@@ -3658,6 +3671,23 @@
        "The serif font of the buyer's device.",
        "The fixed-width font of the buyer's device.",
        "Clears your choice. Hosted pages use Flint's default font."
+      ]
+     },
+     "header_style": {
+      "description": "How hosted checkout, payment links, and shops show the merchant in the header. Send null to clear it.",
+      "enum": [
+       "icon_and_name",
+       "logo",
+       null
+      ],
+      "type": [
+       "string",
+       "null"
+      ],
+      "x-enum-descriptions": [
+       "Show a compact mark with the business name.",
+       "Show the logo by itself when available.",
+       "Clears your choice. The effective style is icon_and_name."
       ]
      },
      "primary_color": {
@@ -4963,7 +4993,7 @@
      },
      "theme": {
       "$ref": "#/components/schemas/CheckoutTheme",
-      "description": "The theme checkout renders with: your branding settings, with the session's `title`, `primary_color`, and `accent_color` over them. A session sets only those three; the other fields come from branding settings. Omitted when neither sets a value."
+      "description": "The theme checkout renders with: your branding settings at creation, with the session's `title`, `primary_color`, and `accent_color` over them. A session sets only those three. A logo choice can be the only field in the theme. The default header style alone leaves the theme omitted."
      },
      "tip": {
       "$ref": "#/components/schemas/CheckoutTipConfig",
@@ -5622,7 +5652,7 @@
        },
        "theme": {
         "$ref": "#/components/schemas/CheckoutTheme",
-        "description": "The theme checkout renders with: your branding settings, with the session's `title`, `primary_color`, and `accent_color` over them. A session sets only those three; the other fields come from branding settings. Omitted when neither sets a value."
+        "description": "The theme checkout renders with: your branding settings at creation, with the session's `title`, `primary_color`, and `accent_color` over them. A session sets only those three. A logo choice can be the only field in the theme. The default header style alone leaves the theme omitted."
        },
        "tip": {
         "$ref": "#/components/schemas/CheckoutTipConfig",
@@ -8911,6 +8941,25 @@
    },
    "BuyerInvoice": {
     "description": "A bill issued to a customer.",
+    "not": {
+     "allOf": [
+      {
+       "required": [
+        "theme"
+       ]
+      },
+      {
+       "properties": {
+        "theme": {
+         "required": [
+          "header_style"
+         ],
+         "type": "object"
+        }
+       }
+      }
+     ]
+    },
     "properties": {
      "active_payment_attempt": {
       "$ref": "#/components/schemas/BuyerInvoicePaymentAttempt",
@@ -9232,7 +9281,7 @@
      },
      "theme": {
       "$ref": "#/components/schemas/CheckoutTheme",
-      "description": "The theme Flint's hosted invoice page renders with, from your branding settings. Returned by `GET /v1/me/invoices/{invoice_id}` and in the invoice checkout session result; `GET /v1/me/invoices` omits it."
+      "description": "The theme Flint's hosted invoice page renders with, from your branding settings. It omits `header_style`. Returned by `GET /v1/me/invoices/{invoice_id}` and in the invoice checkout session result; `GET /v1/me/invoices` omits it."
      },
      "timezone": {
       "description": "IANA time zone snapshot for invoice due dates, reminders, and late fee calendar days. Taken from the merchant's timezone when the draft is written, or UTC when unset. Later merchant changes do not alter this invoice's calendar.",
@@ -25334,7 +25383,7 @@
      },
      "theme": {
       "$ref": "#/components/schemas/CheckoutTheme",
-      "description": "The theme checkout renders with: your branding settings, with the session's `title`, `primary_color`, and `accent_color` over them. A session sets only those three; the other fields come from branding settings. Omitted when neither sets a value."
+      "description": "The theme checkout renders with: your branding settings at creation, with the session's `title`, `primary_color`, and `accent_color` over them. A session sets only those three. A logo choice can be the only field in the theme. The default header style alone leaves the theme omitted."
      },
      "tip": {
       "$ref": "#/components/schemas/CheckoutTipConfig",
@@ -26437,7 +26486,7 @@
        },
        "theme": {
         "$ref": "#/components/schemas/CheckoutTheme",
-        "description": "The theme checkout renders with: your branding settings, with the session's `title`, `primary_color`, and `accent_color` over them. A session sets only those three; the other fields come from branding settings. Omitted when neither sets a value."
+        "description": "The theme checkout renders with: your branding settings at creation, with the session's `title`, `primary_color`, and `accent_color` over them. A session sets only those three. A logo choice can be the only field in the theme. The default header style alone leaves the theme omitted."
        },
        "tip": {
         "$ref": "#/components/schemas/CheckoutTipConfig",
@@ -26717,6 +26766,15 @@
       },
       "type": "array"
      },
+     "home_shop_id": {
+      "description": "The live shop that opens at the root of your checkout hostname. Null when none is selected.",
+      "example": "shop_01KEZF7C005VQBPV4FZHDZPAHE",
+      "pattern": "^shop_[0-9A-HJKMNP-TV-Z]{26}$",
+      "type": [
+       "string",
+       "null"
+      ]
+     },
      "promotion_codes_enabled": {
       "description": "Merchant default for whether a checkout session's buyer can apply promotion codes, hosted or headless; when unset, hosted checkout offers code entry only while an active code promotion exists in this environment. Read can_apply_promotion_code on the session. Object-level promotion_config.codes_enabled can override it for a session or payment link.",
       "type": "boolean"
@@ -26743,7 +26801,8 @@
      }
     },
     "required": [
-     "default_delivery_methods"
+     "default_delivery_methods",
+     "home_shop_id"
     ],
     "type": "object"
    },
@@ -26783,6 +26842,16 @@
        ]
       },
       "type": "array"
+     },
+     "home_shop_id": {
+      "description": "The live shop to open at the root of your checkout hostname. Send null to clear it.",
+      "example": "shop_01KEZF7C005VQBPV4FZHDZPAHE",
+      "minLength": 1,
+      "pattern": "^shop_[0-9A-HJKMNP-TV-Z]{26}$",
+      "type": [
+       "string",
+       "null"
+      ]
      },
      "promotion_codes_enabled": {
       "description": "Merchant default for whether a checkout session's buyer can apply promotion codes, hosted or headless; when unset, hosted checkout offers code entry only while an active code promotion exists in this environment. Read can_apply_promotion_code on the session. Object-level promotion_config.codes_enabled can override it for a session or payment link.",
@@ -27270,7 +27339,7 @@
     "type": "object"
    },
    "CheckoutTheme": {
-    "description": "Colors, corner radius, font family, and title that style a checkout, taken from the session or link theme or the merchant's branding settings.",
+    "description": "Presentation settings for a hosted buyer page, drawn from the merchant's branding and any overrides for that page.",
     "properties": {
      "accent_color": {
       "description": "Accent color, from the session or link theme, or from branding settings.",
@@ -27303,6 +27372,19 @@
        "The sans-serif font of the buyer's device.",
        "The serif font of the buyer's device.",
        "The fixed-width font of the buyer's device."
+      ],
+      "x-flint-enum-kind": "extensible"
+     },
+     "header_style": {
+      "description": "Header style from branding settings. Returned on checkout sessions and public payment links and shops. Omitted for icon_and_name. A checkout session keeps the style it took at creation. Public payment links and shops use the current setting.",
+      "enum": [
+       "icon_and_name",
+       "logo"
+      ],
+      "type": "string",
+      "x-enum-descriptions": [
+       "Show a compact mark with the business name.",
+       "Show the logo by itself when available."
       ],
       "x-flint-enum-kind": "extensible"
      },
@@ -49827,6 +49909,13 @@
        "null"
       ]
      },
+     "handle": {
+      "description": "A live shop handle. Use 3 to 40 lowercase letters or digits with optional single hyphens between words. Previous handles stay with the shop.",
+      "maxLength": 40,
+      "minLength": 3,
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "type": "string"
+     },
      "image": {
       "anyOf": [
        {
@@ -52191,7 +52280,7 @@
        "A shipment changed, including status, details, or package count.",
        "A shop changed to archived. This transition sends only shop.archived.",
        "A shop was created.",
-       "A shop changed.",
+       "A shop changed, including a change to its current handle.",
        "A subscription's first paid period was collected while active, it became active after that payment, or it was created already paid or imported. Sent once per subscription.",
        "A subscription was canceled.",
        "A subscription was set to cancel at the end of its billing period or trial, or in place of its next payment retry. `scheduled_cancel_at` says when.",
@@ -82354,7 +82443,7 @@
       "description": "Structured resource quota state when the error is caused by quota exhaustion."
      },
      "reason": {
-      "description": "Stable Flint reason associated with this error. When code is ACTION_NOT_ALLOWED, one of: advance_limit_exceeded, already_applied, archived, attempt_superseded, authorization_expired, bank_return_not_contestable, cancellation_scheduled, choice_group_unavailable, configuration_required, confirmation_token_unusable, credit_exceeds_charge, credit_note_tax_reconciliation_required, customer_account_mode_conflict, customer_mismatch, customer_required, customer_verification_required, delivery_frozen, delivery_hold, delivery_requirement_changes, dependency_revoked, derived_from_packages, destination_not_served, disclosure_changed, dispute_payment_unavailable, end_after_reached, environment_not_granted, evidence_deadline_passed, existing_order_checkout, external_billing_schedule, field_locked, final_sale, first_period_unpaid, frozen_at_not_later, funded_by_exchange, gift_card_tender_ineligible, holds_refunded_units, image_ingestion_restart_required, import_type_not_removable, in_progress, inventory_wait, invoice_collection_unavailable, invoice_finalized, invoice_line_unpaid, jwt_signing_not_enabled, managed_by_owner, managed_externally, merchant_hosted_customer_accounts, merchant_managed_email, method_unavailable, minimum_charge, mixed_tax_treatment, no_balance_due, non_returnable_item, not_enrolled, not_itemized, not_offered, not_paused, nothing_to_remove, offer_subscription, on_hold, order_edit_pending, out_of_order, owner_identity_conflict, package_empty, paid_period_required, payload_expired, payment_attempts_exhausted, payment_collected, payment_disputed, payment_method_not_reusable, payment_method_required, payment_not_started, payment_required, payment_split_consent_required, payout_contents_need_review, payout_defaults_managed_externally, period_end_unavailable, plan_change_scheduled, platform_capability_inactive, platform_fee_consent_required, platform_onboarding_required, platform_pending_review, platform_rejected, prepaid_deliveries_remaining, previous_refund_failed, provider_action_unsupported, quantity_not_carried, quantity_unavailable, reader_offline, reader_type_not_supported, reader_unavailable, reconciliation_required, redemption_disabled, refund_created, refund_unavailable, refund_window_expired, restricted, return_checkout, return_owned, return_tax_mismatch, sales_not_started, sandbox_reset_failed, secret_not_issued, seller_not_ready, simulated_reader_required, status_not_reached, stock_at_risk, store_credit_unavailable, subscription_owned, subscription_terms_locked, tax_destination_committed, tax_destination_unsupported, terminal_status, test_event, trial_in_progress, unsupported_state, variant_not_targeted, verification_required. When code is ALREADY_EXISTS, one of: dashboard_sign_in_required, device_reader_already_exists, hardware_fingerprint_already_exists. When code is CONCURRENT_MODIFICATION, one of: credit_note_refund_retry_exhausted. When code is DELIVERY_REQUOTE_REQUIRED, one of: address_unpriced, calculation_expired, caller_rates_required, destination_changed, input_required, option_expired, quote_expired, quote_revoked, quote_stale, selection_changed, selection_expired, window_expired. When code is EXTERNAL_SERVICE_ERROR, one of: issuer_unavailable, outcome_unknown, rate_callback_failed, rate_unavailable, tax_callback_failed. When code is FORBIDDEN, one of: account_closed, checkout_launch_token_restricted, checkout_recovery_attempt_mismatch, checkout_recovery_restricted, checkout_session_order_mismatch, checkout_session_payment_required, context_mismatch, demo_session_route_not_allowed, direct_owner_required, environment_grant_required, environment_mismatch, expansion_not_permitted, full_access_required, linked_key_not_allowed, live_mode_required, merchant_access_required, merchant_credential_required, merchant_role_insufficient, not_checkout_session, not_permitted, organization_membership_required, organization_role_insufficient, owner_workflow_required, request_blocked, role_not_assignable, sandbox_not_accessible, sandbox_selection_forbidden, self_role_edit_forbidden, test_mode_required. When code is GIFT_CARD_CHALLENGE_REQUIRED, one of: page_origin_required, proof_rejected, proof_required. When code is IDEMPOTENCY_KEY_REUSED, one of: transport_mismatch. When code is INSUFFICIENT_SCOPE, one of: install_scope_not_granted, scope_not_granted, scope_not_held. When code is INTERNAL_ERROR, one of: repair_required. When code is INVALID_CREDENTIAL, one of: audience_mismatch, expired, malformed, mode_mismatch, revoked, session_ended, superseded, unknown, wrong_credential_type. When code is INVALID_REQUEST, one of: automatic_tax_category_unsupported, image_fetch_failed, image_format_unsupported, image_source_not_public, image_too_large, image_url_invalid, tax_destination_unsupported. When code is INVENTORY_INSUFFICIENT, one of: backorder_limit_reached, location_ineligible, location_limit. When code is LIMIT_EXCEEDED, one of: buyer_daily, card_balance, card_daily, credit_limit, insufficient_available_value, merchant_adjustments_daily, merchant_imports_daily, order_edit_balance_due, rejected_entries. When code is LIMIT_REACHED, one of: active_imports, active_readers, checkout_tax_calculations, consecutive_skips, customer_tax_exemptions, daily_demo_sessions, daily_gift_card_purchases, delivery_selection_replacements, enabled_risk_rules, external_paid_orders, image_storage, license_key_activations, loyalty_rewards, loyalty_rewards_per_order, merchant_signups, monthly_tax_calculations, notification_contact_confirmations, notification_contacts, owned_merchants, partner_app_credentials, partner_app_install_links, payment_intents_per_order, payment_link_completions, payment_retries_per_period, pending_reports, price_list_prices, product_variants, reader_declines_per_payment, receipt_recipients, sandbox_email_recipients, saved_card_codes, shops, test_clock_subscriptions, verification_attempts, verification_codes, webhook_event_streams, webhook_listener_signatures_daily, workload_identities. When code is MERCHANT_NOT_READY, one of: account_rejected, account_sessions_unavailable, account_setup_repair_required, account_setup_unavailable, billing_suspended, business_address_required, capability_blocked, capability_not_active, capability_not_requested, capability_pending, capability_unavailable, default_environment_required, disabled_by_merchant_settings, disabled_by_platform_policy, merchant_account_action_required, merchant_payments_disabled, onboarding_required, payment_account_context_invalid, payment_account_disconnected, payment_account_setup_incomplete, payment_option_access_not_provisioned, payment_option_activation_pending, payment_option_not_available, payment_option_not_in_plan, payment_splits_unavailable, platform_funding_unavailable, platform_review, pricing_amount_below_minimum, pricing_fee_at_or_above_amount, pricing_not_authorized, pricing_not_configured, processing_not_enabled, processing_restricted, processor_not_configured, provisioning, requirements_due, seller_origin_unsupported, tax_category_required. When code is OPERATION_IN_PROGRESS, one of: delivery_selection_materializing, reader_busy, reader_screen_clear_unresolved, sandbox_resetting. When code is PAYMENT_OPTION_UNAVAILABLE, one of: action_window_too_short, amount_out_of_range, bounded_inventory_guarantee_not_supported, capability_blocked, capability_not_active, capability_pending, disabled_by_merchant_settings, disabled_by_platform_policy, merchant_account_action_required, merchant_payments_disabled, payment_account_context_invalid, payment_account_setup_incomplete, payment_option_access_not_provisioned, payment_option_activation_pending, payment_option_not_available, payment_option_not_in_plan, platform_funding_unavailable, requirements_due, risk_action_unsupported, transaction_purpose_unresolved. When code is PAYMENT_PROCESSING_UNAVAILABLE, one of: payment_not_started, platform_funding_unavailable. When code is PROMOTION_DECLINED, one of: already_applied, automatic_disabled, buy_item_missing, code_invalid, code_required, codes_disabled, currency_mismatch, customer_limit_reached, customer_mismatch, customer_required, exhausted, expired, inactive, max_promotions_reached, minimum_not_met, no_discountable_balance, not_combinable, not_eligible, not_yet_started, recurrence_completed, superseded, superseded_by_better_offer, superseded_by_higher_priority, unknown_type. When code is RATE_LIMIT_EXCEEDED, one of: card_payments_in_progress. When code is RESOURCE_IN_USE, one of: selected_by_active_variants, subscription_balance_due, subscription_payment_pending, subscription_renewal. When code is RESOURCE_NOT_FOUND, one of: email_missing, resource_in_different_environment. When code is SERVICE_UNAVAILABLE, one of: outcome_unknown, processor_unavailable, repair_required, template_not_configured. Additional reasons may be added within an API version. For an unfamiliar reason, use the recovery guidance for the top-level code and follow remediation.",
+      "description": "Stable Flint reason associated with this error. When code is ACTION_NOT_ALLOWED, one of: advance_limit_exceeded, already_applied, archived, attempt_superseded, authorization_expired, bank_return_not_contestable, cancellation_scheduled, choice_group_unavailable, configuration_required, confirmation_token_unusable, credit_exceeds_charge, credit_note_tax_reconciliation_required, customer_account_mode_conflict, customer_mismatch, customer_required, customer_verification_required, delivery_frozen, delivery_hold, delivery_requirement_changes, dependency_revoked, derived_from_packages, destination_not_served, disclosure_changed, dispute_payment_unavailable, end_after_reached, environment_not_granted, evidence_deadline_passed, existing_order_checkout, external_billing_schedule, field_locked, final_sale, first_period_unpaid, frozen_at_not_later, funded_by_exchange, gift_card_tender_ineligible, holds_refunded_units, image_ingestion_restart_required, import_type_not_removable, in_progress, inventory_wait, invoice_collection_unavailable, invoice_finalized, invoice_line_unpaid, jwt_signing_not_enabled, managed_by_owner, managed_externally, merchant_hosted_customer_accounts, merchant_managed_email, method_unavailable, minimum_charge, mixed_tax_treatment, no_balance_due, non_returnable_item, not_enrolled, not_itemized, not_offered, not_paused, nothing_to_remove, offer_subscription, on_hold, order_edit_pending, out_of_order, owner_identity_conflict, package_empty, paid_period_required, payload_expired, payment_attempts_exhausted, payment_collected, payment_disputed, payment_method_not_reusable, payment_method_required, payment_not_started, payment_required, payment_split_consent_required, payout_contents_need_review, payout_defaults_managed_externally, period_end_unavailable, plan_change_scheduled, platform_capability_inactive, platform_fee_consent_required, platform_onboarding_required, platform_pending_review, platform_rejected, prepaid_deliveries_remaining, previous_refund_failed, provider_action_unsupported, quantity_not_carried, quantity_unavailable, reader_offline, reader_type_not_supported, reader_unavailable, reconciliation_required, redemption_disabled, refund_created, refund_unavailable, refund_window_expired, restricted, return_checkout, return_owned, return_tax_mismatch, sales_not_started, sandbox_reset_failed, secret_not_issued, seller_not_ready, simulated_reader_required, status_not_reached, stock_at_risk, store_credit_unavailable, subscription_owned, subscription_terms_locked, tax_destination_committed, tax_destination_unsupported, terminal_status, test_event, trial_in_progress, unsupported_state, variant_not_targeted, verification_required. When code is ALREADY_EXISTS, one of: dashboard_sign_in_required, device_reader_already_exists, hardware_fingerprint_already_exists. When code is CONCURRENT_MODIFICATION, one of: credit_note_refund_retry_exhausted. When code is DELIVERY_REQUOTE_REQUIRED, one of: address_unpriced, calculation_expired, caller_rates_required, destination_changed, input_required, option_expired, quote_expired, quote_revoked, quote_stale, selection_changed, selection_expired, window_expired. When code is EXTERNAL_SERVICE_ERROR, one of: issuer_unavailable, outcome_unknown, rate_callback_failed, rate_unavailable, tax_callback_failed. When code is FORBIDDEN, one of: account_closed, checkout_launch_token_restricted, checkout_recovery_attempt_mismatch, checkout_recovery_restricted, checkout_session_order_mismatch, checkout_session_payment_required, context_mismatch, demo_session_route_not_allowed, direct_owner_required, environment_grant_required, environment_mismatch, expansion_not_permitted, full_access_required, linked_key_not_allowed, live_mode_required, merchant_access_required, merchant_credential_required, merchant_role_insufficient, not_checkout_session, not_permitted, organization_membership_required, organization_role_insufficient, owner_workflow_required, request_blocked, role_not_assignable, sandbox_not_accessible, sandbox_selection_forbidden, self_role_edit_forbidden, test_mode_required. When code is GIFT_CARD_CHALLENGE_REQUIRED, one of: page_origin_required, proof_rejected, proof_required. When code is IDEMPOTENCY_KEY_REUSED, one of: transport_mismatch. When code is INSUFFICIENT_SCOPE, one of: install_scope_not_granted, scope_not_granted, scope_not_held. When code is INTERNAL_ERROR, one of: repair_required. When code is INVALID_CREDENTIAL, one of: audience_mismatch, expired, malformed, mode_mismatch, revoked, session_ended, superseded, unknown, wrong_credential_type. When code is INVALID_REQUEST, one of: automatic_tax_category_unsupported, image_fetch_failed, image_format_unsupported, image_source_not_public, image_too_large, image_url_invalid, tax_destination_unsupported. When code is INVENTORY_INSUFFICIENT, one of: backorder_limit_reached, location_ineligible, location_limit. When code is LIMIT_EXCEEDED, one of: buyer_daily, card_balance, card_daily, credit_limit, insufficient_available_value, merchant_adjustments_daily, merchant_imports_daily, order_edit_balance_due, rejected_entries. When code is LIMIT_REACHED, one of: active_imports, active_readers, checkout_tax_calculations, consecutive_skips, customer_tax_exemptions, daily_demo_sessions, daily_gift_card_purchases, delivery_selection_replacements, enabled_risk_rules, external_paid_orders, image_storage, license_key_activations, loyalty_rewards, loyalty_rewards_per_order, merchant_signups, monthly_tax_calculations, notification_contact_confirmations, notification_contacts, owned_merchants, partner_app_credentials, partner_app_install_links, payment_intents_per_order, payment_link_completions, payment_retries_per_period, pending_reports, price_list_prices, product_variants, reader_declines_per_payment, receipt_recipients, sandbox_email_recipients, saved_card_codes, shop_handles, shops, test_clock_subscriptions, verification_attempts, verification_codes, webhook_event_streams, webhook_listener_signatures_daily, workload_identities. When code is MERCHANT_NOT_READY, one of: account_rejected, account_sessions_unavailable, account_setup_repair_required, account_setup_unavailable, billing_suspended, business_address_required, capability_blocked, capability_not_active, capability_not_requested, capability_pending, capability_unavailable, default_environment_required, disabled_by_merchant_settings, disabled_by_platform_policy, merchant_account_action_required, merchant_payments_disabled, onboarding_required, payment_account_context_invalid, payment_account_disconnected, payment_account_setup_incomplete, payment_option_access_not_provisioned, payment_option_activation_pending, payment_option_not_available, payment_option_not_in_plan, payment_splits_unavailable, platform_funding_unavailable, platform_review, pricing_amount_below_minimum, pricing_fee_at_or_above_amount, pricing_not_authorized, pricing_not_configured, processing_not_enabled, processing_restricted, processor_not_configured, provisioning, requirements_due, seller_origin_unsupported, tax_category_required. When code is OPERATION_IN_PROGRESS, one of: delivery_selection_materializing, reader_busy, reader_screen_clear_unresolved, sandbox_resetting. When code is PAYMENT_OPTION_UNAVAILABLE, one of: action_window_too_short, amount_out_of_range, bounded_inventory_guarantee_not_supported, capability_blocked, capability_not_active, capability_pending, disabled_by_merchant_settings, disabled_by_platform_policy, merchant_account_action_required, merchant_payments_disabled, payment_account_context_invalid, payment_account_setup_incomplete, payment_option_access_not_provisioned, payment_option_activation_pending, payment_option_not_available, payment_option_not_in_plan, platform_funding_unavailable, requirements_due, risk_action_unsupported, transaction_purpose_unresolved. When code is PAYMENT_PROCESSING_UNAVAILABLE, one of: payment_not_started, platform_funding_unavailable. When code is PROMOTION_DECLINED, one of: already_applied, automatic_disabled, buy_item_missing, code_invalid, code_required, codes_disabled, currency_mismatch, customer_limit_reached, customer_mismatch, customer_required, exhausted, expired, inactive, max_promotions_reached, minimum_not_met, no_discountable_balance, not_combinable, not_eligible, not_yet_started, recurrence_completed, superseded, superseded_by_better_offer, superseded_by_higher_priority, unknown_type. When code is RATE_LIMIT_EXCEEDED, one of: card_payments_in_progress. When code is RESOURCE_IN_USE, one of: selected_by_active_variants, subscription_balance_due, subscription_payment_pending, subscription_renewal. When code is RESOURCE_NOT_FOUND, one of: email_missing, resource_in_different_environment. When code is SERVICE_UNAVAILABLE, one of: outcome_unknown, processor_unavailable, repair_required, template_not_configured. Additional reasons may be added within an API version. For an unfamiliar reason, use the recovery guidance for the top-level code and follow remediation.",
       "enum": [
        "account_closed",
        "account_rejected",
@@ -82635,6 +82724,7 @@
        "seller_not_ready",
        "seller_origin_unsupported",
        "session_ended",
+       "shop_handles",
        "shops",
        "simulated_reader_required",
        "status_not_reached",
@@ -82954,6 +83044,7 @@
        "A seller in splits can't receive payouts in this mode. Read the seller's payout readiness with its install token.",
        "Automatic tax needs a US business address, and the merchant's address is outside the US.",
        "The session has ended. Start a new session.",
+       "The merchant's shops have already used 50 handles. Every handle counts, including earlier ones, blocked ones, and those of archived shops, and none can be released.",
        "This merchant environment already has 20 active or inactive shops.",
        "Only a sandbox simulated reader can be simulated.",
        "The resource has not reached the status required for this action.",
@@ -112564,7 +112655,7 @@
        "The payment was authorized and is awaiting capture.",
        "A payment intent succeeded.",
        "A shop was created.",
-       "A shop changed.",
+       "A shop changed, including a change to its current handle.",
        "A shop changed to archived. This transition sends only shop.archived.",
        "A payment link was created.",
        "A payment link changed, including being activated or deactivated, or a voided ticket releasing its seat. Sales and refunds through the link don't send this event.",
@@ -120665,37 +120756,6 @@
    },
    "OrderGiftCardSelection": {
     "description": "A gift card available to pay an order, with its available balance and the last four characters of its code.",
-    "oneOf": [
-     {
-      "required": [
-       "status"
-      ],
-      "title": "Recorded status"
-     },
-     {
-      "required": [
-       "is_frozen"
-      ],
-      "title": "Historical frozen flag"
-     },
-     {
-      "not": {
-       "anyOf": [
-        {
-         "required": [
-          "status"
-         ]
-        },
-        {
-         "required": [
-          "is_frozen"
-         ]
-        }
-       ]
-      },
-      "title": "Historical selection without status"
-     }
-    ],
     "properties": {
      "available_money": {
       "$ref": "#/components/schemas/Money",
@@ -120707,7 +120767,7 @@
       "type": "string"
      },
      "is_frozen": {
-      "description": "Retained gift card selection recorded before lifecycle status was available. False leaves the card's lifecycle status unknown.",
+      "description": "Frozen flag on retained selections recorded before lifecycle status was available. False leaves the card's lifecycle status unknown. Earlier selections omit both this flag and status.",
       "type": "boolean"
      },
      "last4": {
@@ -120719,7 +120779,7 @@
       "type": "boolean"
      },
      "status": {
-      "description": "Where the card is in its lifecycle. Only an `active` card offers value: a `frozen` card, frozen by the merchant or by a dispute on a payment that funded it, and a `closed` card have an available_money of zero, though a frozen card's value stays on it. A reservation made before a freeze can still capture. Can be `frozen` when the selected card also needs its current code. `null` when the card no longer belongs to the customer who applied it. Apply the card's current code again.",
+      "description": "Where the card is in its lifecycle. Only an `active` card offers value: a `frozen` card, frozen by the merchant or by a dispute on a payment that funded it, and a `closed` card have an available_money of zero, though a frozen card's value stays on it. A reservation made before a freeze can still capture. Can be `frozen` when the selected card also needs its current code. Retained selections recorded before lifecycle status was available can omit this field. `null` when the card no longer belongs to the customer who applied it. Apply the card's current code again.",
       "enum": [
        "pending",
        "active",
@@ -128346,7 +128406,7 @@
        "A shipment changed, including status, details, or package count.",
        "A shop changed to archived. This transition sends only shop.archived.",
        "A shop was created.",
-       "A shop changed.",
+       "A shop changed, including a change to its current handle.",
        "A subscription's first paid period was collected while active, it became active after that payment, or it was created already paid or imported. Sent once per subscription.",
        "A subscription was canceled.",
        "A subscription was set to cancel at the end of its billing period or trial, or in place of its next payment retry. `scheduled_cancel_at` says when.",
@@ -138599,7 +138659,7 @@
       ]
      },
      "initiated_by": {
-      "description": "What started the payout. Inbound payouts are always platform initiated. An outbound payout imported from your processor follows the processor: scheduled when it sent the payout automatically, otherwise manual. Only scheduled outbound payouts list their balance transactions through GET /v1/balance-transactions?payout_id=; other payouts return 409 with reason not_itemized. Unmapped sources are returned as other.",
+      "description": "What started the payout. Flint-sent outbound payouts and all inbound payouts are platform initiated. Outbound payouts started outside Flint are scheduled if sent automatically and manual otherwise. Only scheduled outbound payouts list their balance transactions through GET /v1/balance-transactions?payout_id=. Other payouts return 409 with reason not_itemized. Unmapped sources are returned as other.",
       "enum": [
        "manual",
        "scheduled",
@@ -138746,7 +138806,7 @@
       "x-flint-terminal-values": []
      },
      "supported_actions": {
-      "description": "Lifecycle actions Flint accepts now. cancel is offered while an outbound payout is pending unless it was scheduled automatically. Inbound payouts offer no actions.",
+      "description": "Lifecycle actions Flint accepts now. Only pending manual outbound payouts can offer cancel.",
       "items": {
        "enum": [
         "cancel"
@@ -145850,7 +145910,7 @@
      },
      "checkout_theme": {
       "$ref": "#/components/schemas/CheckoutTheme",
-      "description": "The theme a checkout opened from this link uses: your checkout branding settings, with the link's own `theme` over them. Use it to style a page that leads to the checkout. `payment_link.theme` is the link's own theme alone. Omitted when neither sets a value. It includes the branding settings' `background_color`, `text_color`, `font_family`, and `corner_radius`."
+      "description": "The theme a new checkout opened from this link uses. It combines your current branding settings with the link's own theme. Use it to style a page that leads to checkout. `payment_link.theme` holds the link's own overrides. A logo choice can be the only field in `checkout_theme`. The default header style alone leaves it omitted."
      },
      "is_past_sales_end": {
       "description": "True when the link's sales end has passed: payment_link.sales_end_at, or event_config.event_at for an event link without sales_end_at. Resolve then fails with `ACTION_NOT_ALLOWED` and reason `not_offered`.",
@@ -146751,7 +146811,7 @@
      },
      "checkout_theme": {
       "$ref": "#/components/schemas/CheckoutTheme",
-      "description": "Merchant checkout theme."
+      "description": "The shop's theme from current merchant branding settings, including when the shop is closed. A logo choice can be the only field in the theme. The default header style alone leaves the theme omitted."
      },
      "legal": {
       "$ref": "#/components/schemas/CheckoutLegalConfig",
@@ -153092,7 +153152,7 @@
      },
      "theme": {
       "$ref": "#/components/schemas/CheckoutTheme",
-      "description": "The theme checkout renders with: your branding settings, with the session's `title`, `primary_color`, and `accent_color` over them. A session sets only those three; the other fields come from branding settings. Omitted when neither sets a value."
+      "description": "The theme checkout renders with: your branding settings at creation, with the session's `title`, `primary_color`, and `accent_color` over them. A session sets only those three. A logo choice can be the only field in the theme. The default header style alone leaves the theme omitted."
      },
      "tip": {
       "$ref": "#/components/schemas/CheckoutTipConfig",
@@ -154550,7 +154610,7 @@
        "A shipment changed, including status, details, or package count.",
        "A shop changed to archived. This transition sends only shop.archived.",
        "A shop was created.",
-       "A shop changed.",
+       "A shop changed, including a change to its current handle.",
        "A subscription's first paid period was collected while active, it became active after that payment, or it was created already paid or imported. Sent once per subscription.",
        "A subscription was canceled.",
        "A subscription was set to cancel at the end of its billing period or trial, or in place of its next payment retry. `scheduled_cancel_at` says when.",
@@ -167801,7 +167861,7 @@
       ]
      },
      "handle": {
-      "description": "Readable address. Null when a handle has not been assigned.",
+      "description": "The current live shop handle. Null when the shop uses its ID in the address.",
       "type": [
        "string",
        "null"
@@ -167910,7 +167970,7 @@
       "type": "string"
      },
      "url": {
-      "description": "The hosted shop address. Live shops use the merchant's healthy custom checkout hostname when available.",
+      "description": "The hosted address at /shop/{handle} or /shop/{shop_id}. Live shops use the merchant's healthy custom checkout hostname when available.",
       "type": "string"
      },
      "version": {
@@ -187851,6 +187911,13 @@
        "null"
       ]
      },
+     "handle": {
+      "description": "A live shop handle. Use 3 to 40 lowercase letters or digits with optional single hyphens between words. Previous handles stay with the shop.",
+      "maxLength": 40,
+      "minLength": 3,
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "type": "string"
+     },
      "image": {
       "anyOf": [
        {
@@ -191066,7 +191133,7 @@
      },
      "theme": {
       "$ref": "#/components/schemas/CheckoutTheme",
-      "description": "The theme checkout renders with: your branding settings, with the session's `title`, `primary_color`, and `accent_color` over them. A session sets only those three; the other fields come from branding settings. Omitted when neither sets a value."
+      "description": "The theme checkout renders with: your branding settings at creation, with the session's `title`, `primary_color`, and `accent_color` over them. A session sets only those three. A logo choice can be the only field in the theme. The default header style alone leaves the theme omitted."
      },
      "tip": {
       "$ref": "#/components/schemas/CheckoutTipConfig",
@@ -192949,7 +193016,7 @@
        "A shipment changed, including status, details, or package count.",
        "A shop changed to archived. This transition sends only shop.archived.",
        "A shop was created.",
-       "A shop changed.",
+       "A shop changed, including a change to its current handle.",
        "A subscription's first paid period was collected while active, it became active after that payment, or it was created already paid or imported. Sent once per subscription.",
        "A subscription was canceled.",
        "A subscription was set to cancel at the end of its billing period or trial, or in place of its next payment retry. `scheduled_cancel_at` says when.",
@@ -193882,7 +193949,7 @@
        "A shipment changed, including status, details, or package count.",
        "A shop changed to archived. This transition sends only shop.archived.",
        "A shop was created.",
-       "A shop changed.",
+       "A shop changed, including a change to its current handle.",
        "A subscription's first paid period was collected while active, it became active after that payment, or it was created already paid or imported. Sent once per subscription.",
        "A subscription was canceled.",
        "A subscription was set to cancel at the end of its billing period or trial, or in place of its next payment retry. `scheduled_cancel_at` says when.",
@@ -199491,7 +199558,7 @@
        "A shipment changed, including status, details, or package count.",
        "A shop changed to archived. This transition sends only shop.archived.",
        "A shop was created.",
-       "A shop changed.",
+       "A shop changed, including a change to its current handle.",
        "A subscription's first paid period was collected while active, it became active after that payment, or it was created already paid or imported. Sent once per subscription.",
        "A subscription was canceled.",
        "A subscription was set to cancel at the end of its billing period or trial, or in place of its next payment retry. `scheduled_cancel_at` says when.",
@@ -377676,8 +377743,7 @@
              },
              "gift_card_id": "gc_01K1P6G4M7H2N8Q9R3S5T6V7WX",
              "last4": "example",
-             "requires_authorization": true,
-             "status": "active"
+             "requires_authorization": true
             }
            ],
            "governing_delivery_selection_id": "dsel_01K1P6G4M7H2N8Q9R3S5T6V7WX",
@@ -380386,8 +380452,7 @@
              },
              "gift_card_id": "gc_01K1P6G4M7H2N8Q9R3S5T6V7WX",
              "last4": "example",
-             "requires_authorization": true,
-             "status": "active"
+             "requires_authorization": true
             }
            ],
            "governing_delivery_selection_id": "dsel_01K1P6G4M7H2N8Q9R3S5T6V7WX",
@@ -1019772,6 +1019837,7 @@
             "apple_pay",
             "google_pay"
            ],
+           "home_shop_id": null,
            "promotion_codes_enabled": true,
            "require_email": true
           },
@@ -1020699,6 +1020765,7 @@
             "apple_pay",
             "google_pay"
            ],
+           "home_shop_id": null,
            "promotion_codes_enabled": true,
            "require_email": true
           },
@@ -1021062,7 +1021129,7 @@
         }
        }
       },
-      "description": "The credential does not permit this request (`FORBIDDEN`). The credential is missing a required scope (`INSUFFICIENT_SCOPE`).",
+      "description": "Authorization failed. Setting the home shop in test mode returns reason `live_mode_required`.",
       "headers": {
        "Flint-Merchant-Id": {
         "description": "Flint merchant ID for the authenticated request context.",
@@ -1021146,7 +1021213,7 @@
         }
        }
       },
-      "description": "The tax calculation callback was not found in this merchant and environment.",
+      "description": "The tax calculation callback or home shop was not found for this merchant and environment.",
       "headers": {
        "Flint-Merchant-Id": {
         "description": "Flint merchant ID for the authenticated request context.",
@@ -1021856,6 +1021923,7 @@
          "data": {
           "branding": {
            "accent_color": "#f59e0b",
+           "header_style": "icon_and_name",
            "primary_color": "#0f766e"
           },
           "checkout": {
@@ -1021868,6 +1021936,7 @@
             "apple_pay",
             "google_pay"
            ],
+           "home_shop_id": null,
            "promotion_codes_enabled": true,
            "recovery_email": {
             "delay_seconds": 3600,
@@ -1029959,7 +1030028,7 @@
         }
        }
       },
-      "description": "The credential does not permit this request (`FORBIDDEN`). The credential is missing a required scope (`INSUFFICIENT_SCOPE`).",
+      "description": "Authorization failed. Setting a shop handle in test mode returns reason `live_mode_required`.",
       "headers": {
        "Flint-Merchant-Id": {
         "description": "Flint merchant ID for the authenticated request context.",
@@ -1030126,7 +1030195,7 @@
         }
        }
       },
-      "description": "The resource's current state does not allow this action (`ACTION_NOT_ALLOWED`). The named resource needs configuration before this action (reason `configuration_required`). A delivery revocation fences the delivery method's current revision, the rate callback revision or signing key it prices with, or the address of a Location it uses (reason `dependency_revoked`). The image ingestion failed and is terminal for its original idempotency key. Start a new ingestion with a new key (reason `image_ingestion_restart_required`). The resource's final status prevents this action (reason `terminal_status`). The resource's current state does not support this action (reason `unsupported_state`). A request with the same idempotency key is still in progress (`IDEMPOTENCY_KEY_IN_PROGRESS`). The idempotency key was reused with a different request body (`IDEMPOTENCY_KEY_REUSED`). A count prevents another request of this kind (`LIMIT_REACHED`). The merchant's stored images reached the storage quota (reason `image_storage`). Flint is finishing other work on the resource (`OPERATION_IN_PROGRESS`). The credential's sandbox is being reset. The request runs against the reset sandbox when retried (reason `sandbox_resetting`). The requested payment option is not available for this merchant, amount, or checkout. The amount_out_of_range reason means the amount is outside this payment option's limits (`PAYMENT_OPTION_UNAVAILABLE`).",
+      "description": "Conflict. The `shop_handles` limit is 50 names per merchant, including old and blocked names and names of archived shops. The resource's current state does not allow this action (`ACTION_NOT_ALLOWED`). The named resource needs configuration before this action (reason `configuration_required`). A delivery revocation fences the delivery method's current revision, the rate callback revision or signing key it prices with, or the address of a Location it uses (reason `dependency_revoked`). The image ingestion failed and is terminal for its original idempotency key. Start a new ingestion with a new key (reason `image_ingestion_restart_required`). The resource's final status prevents this action (reason `terminal_status`). The resource's current state does not support this action (reason `unsupported_state`). A resource already occupies the requested key or slot (`ALREADY_EXISTS`). A request with the same idempotency key is still in progress (`IDEMPOTENCY_KEY_IN_PROGRESS`). The idempotency key was reused with a different request body (`IDEMPOTENCY_KEY_REUSED`). A count prevents another request of this kind (`LIMIT_REACHED`). The merchant's stored images reached the storage quota (reason `image_storage`). Flint is finishing other work on the resource (`OPERATION_IN_PROGRESS`). The credential's sandbox is being reset. The request runs against the reset sandbox when retried (reason `sandbox_resetting`). The requested payment option is not available for this merchant, amount, or checkout. The amount_out_of_range reason means the amount is outside this payment option's limits (`PAYMENT_OPTION_UNAVAILABLE`).",
       "headers": {
        "Flint-Merchant-Id": {
         "description": "Flint merchant ID for the authenticated request context.",
@@ -1030192,6 +1030261,7 @@
       },
       "x-flint-error-codes": [
        "ACTION_NOT_ALLOWED",
+       "ALREADY_EXISTS",
        "IDEMPOTENCY_KEY_IN_PROGRESS",
        "IDEMPOTENCY_KEY_REUSED",
        "LIMIT_REACHED",
@@ -1030840,6 +1030910,7 @@
     ],
     "x-flint-error-codes": [
      "ACTION_NOT_ALLOWED",
+     "ALREADY_EXISTS",
      "AUTHENTICATION_REQUIRED",
      "EXTERNAL_SERVICE_ERROR",
      "FORBIDDEN",
@@ -1033208,7 +1033279,7 @@
         }
        }
       },
-      "description": "The credential does not permit this request (`FORBIDDEN`). The credential is missing a required scope (`INSUFFICIENT_SCOPE`).",
+      "description": "Authorization failed. Setting a shop handle in test mode returns reason `live_mode_required`.",
       "headers": {
        "Flint-Merchant-Id": {
         "description": "Flint merchant ID for the authenticated request context.",
@@ -1033375,7 +1033446,7 @@
         }
        }
       },
-      "description": "The resource's current state does not allow this action (`ACTION_NOT_ALLOWED`). The named resource needs configuration before this action (reason `configuration_required`). A delivery revocation fences the delivery method's current revision, the rate callback revision or signing key it prices with, or the address of a Location it uses (reason `dependency_revoked`). The image ingestion failed and is terminal for its original idempotency key. Start a new ingestion with a new key (reason `image_ingestion_restart_required`). The resource's final status prevents this action (reason `terminal_status`). The resource's current state does not support this action (reason `unsupported_state`). A request with the same idempotency key is still in progress (`IDEMPOTENCY_KEY_IN_PROGRESS`). The idempotency key was reused with a different request body (`IDEMPOTENCY_KEY_REUSED`). A count prevents another request of this kind (`LIMIT_REACHED`). The merchant's stored images reached the storage quota (reason `image_storage`). Flint is finishing other work on the resource (`OPERATION_IN_PROGRESS`). The credential's sandbox is being reset. The request runs against the reset sandbox when retried (reason `sandbox_resetting`). The requested payment option is not available for this merchant, amount, or checkout. The amount_out_of_range reason means the amount is outside this payment option's limits (`PAYMENT_OPTION_UNAVAILABLE`). The resource changed and the request must be rebuilt from its current state (`VERSION_CONFLICT`).",
+      "description": "Conflict. The `shop_handles` limit is 50 names per merchant, including old and blocked names and names of archived shops. The resource's current state does not allow this action (`ACTION_NOT_ALLOWED`). The named resource needs configuration before this action (reason `configuration_required`). A delivery revocation fences the delivery method's current revision, the rate callback revision or signing key it prices with, or the address of a Location it uses (reason `dependency_revoked`). The image ingestion failed and is terminal for its original idempotency key. Start a new ingestion with a new key (reason `image_ingestion_restart_required`). The resource's final status prevents this action (reason `terminal_status`). The resource's current state does not support this action (reason `unsupported_state`). A resource already occupies the requested key or slot (`ALREADY_EXISTS`). A request with the same idempotency key is still in progress (`IDEMPOTENCY_KEY_IN_PROGRESS`). The idempotency key was reused with a different request body (`IDEMPOTENCY_KEY_REUSED`). A count prevents another request of this kind (`LIMIT_REACHED`). The merchant's stored images reached the storage quota (reason `image_storage`). Flint is finishing other work on the resource (`OPERATION_IN_PROGRESS`). The credential's sandbox is being reset. The request runs against the reset sandbox when retried (reason `sandbox_resetting`). The requested payment option is not available for this merchant, amount, or checkout. The amount_out_of_range reason means the amount is outside this payment option's limits (`PAYMENT_OPTION_UNAVAILABLE`). The resource changed and the request must be rebuilt from its current state (`VERSION_CONFLICT`).",
       "headers": {
        "Flint-Merchant-Id": {
         "description": "Flint merchant ID for the authenticated request context.",
@@ -1033441,6 +1033512,7 @@
       },
       "x-flint-error-codes": [
        "ACTION_NOT_ALLOWED",
+       "ALREADY_EXISTS",
        "IDEMPOTENCY_KEY_IN_PROGRESS",
        "IDEMPOTENCY_KEY_REUSED",
        "LIMIT_REACHED",
@@ -1034090,6 +1034162,7 @@
     ],
     "x-flint-error-codes": [
      "ACTION_NOT_ALLOWED",
+     "ALREADY_EXISTS",
      "AUTHENTICATION_REQUIRED",
      "EXTERNAL_SERVICE_ERROR",
      "FORBIDDEN",
@@ -1089418,6 +1089491,7 @@
              "apple_pay",
              "google_pay"
             ],
+            "home_shop_id": null,
             "promotion_codes_enabled": true,
             "require_email": true
            },
@@ -1125189,7 +1125263,7 @@
          "A shipment changed, including status, details, or package count.",
          "A shop changed to archived. This transition sends only shop.archived.",
          "A shop was created.",
-         "A shop changed.",
+         "A shop changed, including a change to its current handle.",
          "A subscription's first paid period was collected while active, it became active after that payment, or it was created already paid or imported. Sent once per subscription.",
          "A subscription was canceled.",
          "A subscription was set to cancel at the end of its billing period or trial, or in place of its next payment retry. `scheduled_cancel_at` says when.",
@@ -1127026,7 +1127100,7 @@
          "A shipment changed, including status, details, or package count.",
          "A shop changed to archived. This transition sends only shop.archived.",
          "A shop was created.",
-         "A shop changed.",
+         "A shop changed, including a change to its current handle.",
          "A subscription's first paid period was collected while active, it became active after that payment, or it was created already paid or imported. Sent once per subscription.",
          "A subscription was canceled.",
          "A subscription was set to cancel at the end of its billing period or trial, or in place of its next payment retry. `scheduled_cancel_at` says when.",
@@ -1202850,7 +1202924,7 @@
      }
     },
     "security": [],
-    "summary": "A shop changed.",
+    "summary": "A shop changed, including a change to its current handle.",
     "x-flint-event-kind": "snapshot",
     "x-flint-previous-names": []
    }

@@ -1,8 +1,8 @@
 {
   "source_repository": "flint-pay/flint",
-  "source_commit": "450fa6dc5d0148d1b89f53a58be55a4b84d905fa",
+  "source_commit": "907419e48ce6b9532787fa0e84d5299470633467",
   "source_path": "web/apps/developers/src/generated/openapi.json",
-  "sha256": "398af6ad8a152df6e3507cffcace510165258383645b170d043b1a0e738f615d",
+  "sha256": "550915e0e9c3f107105761bfa875171616e4cba960b38b2dcc5c877685776b58",
   "operation_set_sha256": "d675c7721ab6c8aaaffc25b57a8dc8b8688b495044248a990fc93e0f02408566",
   "operation_count": 803,
   "freshness_policy": "Intentionally pinned to this reviewed export for offline, reproducible CLI builds. Changes after source_commit are not included until the next reviewed snapshot refresh. No production freshness requests are made."
