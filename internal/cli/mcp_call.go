@@ -71,7 +71,7 @@ func (o *mcpEnvironmentObserver) RoundTrip(req *http.Request) (*http.Response, e
 	// Observe before RoundTrip because a response may be lost after a mutation;
 	// requestHistory still decides whether a dial failure was definitely unsent.
 	if req.Method != http.MethodGet && req.Method != http.MethodHead && req.URL.Path != loginTokenPath {
-		if operation, ok := matchPublicRoute(req.Method, req.URL.EscapedPath()); ok && operation.OperationID == o.targetOperationID && o.targetOperationID != "" {
+		if operation, ok := matchPublicOperation(req.Method, req.URL.EscapedPath()); ok && operation.OperationID == o.targetOperationID && o.targetOperationID != "" {
 			o.mutationObserved = true
 		} else if o.localMutations && strings.HasPrefix(req.URL.Path, "/v1/") {
 			o.mutationObserved = true
@@ -225,23 +225,17 @@ func (a *App) callMCPCommand(ctx context.Context, cmd *Command, args map[string]
 }
 
 func (a *App) runMCPCommand(ctx context.Context, cmd *Command, args map[string]any, parent Options, policy mcpPolicy, extra []string) mcpCallResult {
-	effective := cmd
 	if cmd.CanonicalName == "api" {
-		effective = resolveAPICommand(cmd, Options{Positionals: []string{fmt.Sprint(args["method"]), fmt.Sprint(args["path"])}})
-		if unknownRawOperation(effective) && !effective.rawRouteMatched {
+		method, path := strings.ToUpper(fmt.Sprint(args["method"])), fmt.Sprint(args["path"])
+		if _, ok := matchPublicOperation(method, path); !ok {
 			e := usageError("UNDOCUMENTED_API_OPERATION", "Unknown raw API routes are available only through terminal flint api.", "path")
 			return mcpCallResult{cliError: e, value: mcpCLIErrorEnvelope(e), exit: e.ExitCode}
 		}
-	}
-	effective, catalogErr := resolveExecutionCommand(effective)
-	if catalogErr != nil {
-		return mcpCallResult{cliError: catalogErr, value: mcpCLIErrorEnvelope(catalogErr), exit: catalogErr.ExitCode}
 	}
 	gate, gateErr := a.newMCPCallGate(ctx, cmd, args, policy)
 	if gateErr != nil {
 		return mcpCallResult{cliError: gateErr, value: mcpCLIErrorEnvelope(gateErr), exit: gateErr.ExitCode}
 	}
-	gate.command = effective
 	if gate.input.Local {
 		if e := gate.prepared(ctx, a, cmd, preparedRequest{}, ResolvedConfig{}); e != nil {
 			return mcpCallResult{cliError: e, value: mcpCLIErrorEnvelope(e), exit: e.ExitCode, environment: "sandbox"}
@@ -311,7 +305,7 @@ func (a *App) runMCPCommand(ctx context.Context, cmd *Command, args map[string]a
 		}
 	} else {
 		locations := map[string]string{}
-		operation, _ := effective.operation()
+		operation, _ := openAPIOperationByID(cmd.OperationID)
 		for _, parameter := range operation.Parameters {
 			location, _ := parameter["in"].(string)
 			name, _ := parameter["name"].(string)
@@ -414,8 +408,8 @@ func (a *App) runMCPCommand(ctx context.Context, cmd *Command, args map[string]a
 	}
 	if !mcpResultIsWrite(cmd, args) {
 		childCtx = context.WithValue(childCtx, paginationResultCheckKey{}, paginationResultCheck(func(value any, pages int) *CLIError {
-			masked, _, _ := maskMCPResult(effective, value, "")
-			projected, _, e := mcpProjectResult(childCtx, effective, masked, transformOptions)
+			masked, _, _ := maskMCPResult(cmd.OperationID, value, "")
+			projected, _, e := mcpProjectResult(childCtx, cmd, masked, transformOptions)
 			if e != nil {
 				return e
 			}
@@ -427,10 +421,13 @@ func (a *App) runMCPCommand(ctx context.Context, cmd *Command, args map[string]a
 		}))
 	}
 	observer := &mcpEnvironmentObserver{
-		allowLive: policy.allowLive, cancel: cancelChild, targetOperationID: effective.OperationID,
+		allowLive: policy.allowLive, cancel: cancelChild, targetOperationID: cmd.OperationID,
 		localMutations: cmd.CanonicalName == "trigger" || cmd.CanonicalName == "signup",
 	}
-
+	if cmd.CanonicalName == "api" {
+		operation, _ := matchPublicOperation(strings.ToUpper(fmt.Sprint(args["method"])), fmt.Sprint(args["path"]))
+		observer.targetOperationID = operation.OperationID
+	}
 	if a.mcpAuth != nil {
 		if auth, known := a.mcpAuth.snapshot(); known {
 			observer.environment = normalizeEnvironment(auth.Environment)
@@ -503,11 +500,11 @@ func (a *App) runMCPCommand(ctx context.Context, cmd *Command, args map[string]a
 			if transformOptions.DryRunClient() {
 				result = a.mcpDryRunResult(cmd, gate.effect, result)
 			}
-			result, outcome.warnings, outcome.secrets = maskMCPResult(effective, result, outcome.warnings)
+			result, outcome.warnings, outcome.secrets = maskMCPResult(observer.targetOperationID, result, outcome.warnings)
 			if transformOptions.DryRunClient() {
 				outcome.secrets = nil
 			}
-			projected, warning, transformErr := mcpProjectResult(childCtx, effective, result, transformOptions)
+			projected, warning, transformErr := mcpProjectResult(childCtx, cmd, result, transformOptions)
 			if transformErr != nil {
 				outcome.cliError, outcome.value, outcome.exit = transformErr, mcpCLIErrorEnvelope(transformErr), transformErr.ExitCode
 				return outcome
@@ -538,7 +535,7 @@ func (a *App) runMCPCommand(ctx context.Context, cmd *Command, args map[string]a
 		return outcome
 	}
 	if len(lines) > 0 {
-		outcome.value, outcome.warnings, outcome.secrets = maskMCPResult(nil, map[string]any{"records": lines}, outcome.warnings)
+		outcome.value, outcome.warnings, outcome.secrets = maskMCPResult("", map[string]any{"records": lines}, outcome.warnings)
 		return outcome
 	}
 	outcome.value = map[string]any{"error": "Flint returned no JSON records."}

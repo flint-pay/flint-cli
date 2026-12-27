@@ -76,7 +76,7 @@ func (a *App) cliCommandFor(cmd *Command, req preparedRequest, resolved Resolved
 		}
 		if len(req.Body) > 0 {
 			body := req.Body
-			operation, _ := cmd.operation()
+			operation, _ := openAPIOperationByID(cmd.OperationID)
 			if mediaType, _ := requestContentSchema(operation.RequestBody); mediaType == "application/x-www-form-urlencoded" {
 				// --input reads JSON even when prepareRequest later form-encodes it.
 				if req.BodyValue == nil {

@@ -254,7 +254,7 @@ func (d *commandDescription) applyExecutionExceptions(cmd *Command) {
 	case "authorizePartnerInstall":
 		d.LiveRule = "Pass --live when the authorization query selects mode=live."
 		d.Required = append(d.Required, "mode and state query parameters for partner installs")
-	case invoiceCreateOperation:
+	case "createInvoice":
 		d.Irreversible = false
 		d.ConfirmWhen = "When issue or scheduled_issue_at is supplied, creation can issue the invoice and requires confirmation. An unscheduled draft can be voided."
 	case "revokeAPIKey":

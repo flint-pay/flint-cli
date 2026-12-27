@@ -23,7 +23,7 @@ var globalFlags = map[string]bool{
 	"paginate": true, "preview": true, "clear": true, "stdin": true, "fix": true, "help": true,
 }
 
-func parseInvocation(r *Registry, argv []string, bound ...*Command) (*Command, Options, bool, *CLIError) {
+func parseInvocation(r *Registry, argv []string) (*Command, Options, bool, *CLIError) {
 	if cmd, opts, handled, err := parseHelpInvocation(r, argv); handled {
 		return cmd, opts, true, err
 	}
@@ -94,10 +94,6 @@ func parseInvocation(r *Registry, argv []string, bound ...*Command) (*Command, O
 		if err != nil {
 			return nil, opts, false, err
 		}
-	}
-	if cmd.CanonicalName == "api" && len(bound) > 0 && bound[0] != nil && bound[0].CanonicalName == "api" &&
-		len(tail) >= 2 && strings.EqualFold(tail[0], bound[0].Method) && tail[1] == bound[0].APIPath {
-		opts.rawCommand = bound[0]
 	}
 	opts.Positionals = tail
 	for _, arg := range cmd.Arguments {
@@ -341,13 +337,7 @@ func validateOptions(cmd *Command, o *Options, help bool) *CLIError {
 	if cmd.CanonicalName == "api" && len(o.Positionals) > 0 {
 		rawMethod = strings.ToUpper(o.Positionals[0])
 	}
-	effective := cmd
-	if cmd.CanonicalName == "api" {
-		if o.rawCommand == nil {
-			o.rawCommand = resolveAPICommand(cmd, *o)
-		}
-		effective = o.rawCommand
-	}
+	effective := resolveAPICommand(cmd, *o)
 	if cmd.CanonicalName == "api" && len(o.Positionals) >= 2 {
 		if e := validateRawPublicRoute(effective.Method, effective.APIPath); e != nil {
 			return e

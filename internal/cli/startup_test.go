@@ -283,14 +283,6 @@ func TestCatalogOperationParity(t *testing.T) {
 	if err := json.Unmarshal(source, &full); err != nil {
 		t.Fatal(err)
 	}
-	expected, err := opindex.New(nil, source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	compact, err := scopeRequirementIndex()
-	if err != nil {
-		t.Fatal(err)
-	}
 	fullRegistry := NewRegistry()
 	for _, cmd := range fullRegistry.Commands {
 		for _, path := range append([][]string{cmd.Path}, cmd.AliasPaths...) {
@@ -299,13 +291,6 @@ func TestCatalogOperationParity(t *testing.T) {
 			want := fullRegistry.treeSnapshot().Resolve(words)
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("sharded command resolution differs for %v", words)
-			}
-			if actual := got.Command; !actual.Local && actual.OperationID != "" {
-				resolved, e := resolveExecutionCommand(actual)
-				if e != nil || resolved.Method != want.Command.Method || resolved.APIPath != want.Command.APIPath ||
-					resolved.EnvironmentAffinity != want.Command.EnvironmentAffinity || resolved.Supports.Pagination != want.Command.Supports.Pagination {
-					t.Fatalf("%v: invalid named execution contract: %v", words, e)
-				}
 			}
 		}
 	}
@@ -319,59 +304,8 @@ func TestCatalogOperationParity(t *testing.T) {
 				}
 			}
 			got, ok := matchPublicOperation(strings.ToUpper(method), strings.Join(actualPath, "/"))
-			if !ok || got.OperationID != id || !reflect.DeepEqual(got.Parameters, want.Parameters) ||
-				!reflect.DeepEqual(got.RequestBody, want.RequestBody) {
+			if !ok || !reflect.DeepEqual(got, want) {
 				t.Fatalf("%s %s: route, parameters or request schema differ (resolved %s)", method, path, got.OperationID)
-			}
-			raw, _ := fullRegistry.ByName("api")
-			resolved, e := resolveExecutionCommand(resolveAPICommand(raw, Options{Positionals: []string{method, strings.Join(actualPath, "/")}}))
-			if e != nil {
-				t.Fatalf("%s: invalid raw execution contract: %v", id, e)
-			}
-			record := resolved.contract
-			if record == nil || !reflect.DeepEqual(record.operation, want) || record.policy.Path != path {
-				t.Fatalf("%s: execution record differs from reviewed source", id)
-			}
-			for name, schema := range record.schemas {
-				if !reflect.DeepEqual(schema, full.Components.Schemas[name]) {
-					t.Fatalf("%s: resolved component %s differs", id, name)
-				}
-			}
-			expectedPolicy, _ := expected.OperationSafety(id)
-			policy, found := compact.OperationSafety(id)
-			if !found || !reflect.DeepEqual(policy, expectedPolicy) {
-				t.Fatalf("%s: scope, credential or effect metadata differ", id)
-			}
-			for _, env := range []string{"sandbox", "live", environmentUnverified} {
-				if terminalConfirmationRequired(policy, env) != terminalConfirmationRequired(expectedPolicy, env) {
-					t.Fatalf("%s: confirmation differs in %s", id, env)
-				}
-			}
-			// Compare the execution classifier against the uncompressed spec,
-			// including operations with no dedicated named command.
-			probe := resolved
-			wantKey := "none"
-			for _, parameter := range want.Parameters {
-				if parameter["in"] == "header" && parameter["name"] == "Idempotency-Key" {
-					wantKey = "optional"
-					if parameter["required"] == true {
-						wantKey = "required"
-					}
-				}
-			}
-			if key := commandIdempotencyClass(probe); key != wantKey {
-				t.Fatalf("%s: idempotency = %s, spec = %s", id, key, wantKey)
-			}
-			var wantScope *opindex.ScopeRequirement
-			if len(want.FlintRequiredScopes) > 0 {
-				mode := want.FlintScopesMode
-				if mode == "" {
-					mode = "all"
-				}
-				wantScope = &opindex.ScopeRequirement{Mode: mode, Scopes: want.FlintRequiredScopes}
-			}
-			if !reflect.DeepEqual(commandScopeRequirement(probe), wantScope) {
-				t.Fatalf("%s: scope requirement differs", id)
 			}
 			if name := apispec.OperationCommand(id); name != "" {
 				cmd, ok := fullRegistry.ByName(name)
@@ -383,5 +317,21 @@ func TestCatalogOperationParity(t *testing.T) {
 	}
 	if fullSnapshotLoaded.Load() {
 		t.Fatal("catalog parity exercised the full-snapshot fallback")
+	}
+}
+
+func TestCatalogMissingNamedRules(t *testing.T) {
+	app, _, _ := testApp(t, "http://127.0.0.1:1")
+	cmd := &Command{CanonicalName: "refunds.create", OperationID: "missingRefundOperation", Mutation: true}
+	auth := AuthContext{AuthType: "api_key", Environment: "live"}
+	_, keyErr := requestIdempotencyKey(cmd, Options{IdempotencyKey: "fixture"})
+	for rule, err := range map[string]*CLIError{
+		"idempotency":  keyErr,
+		"scope":        commandPermissionError(cmd, auth, "default"),
+		"confirmation": app.confirmCommand(cmd, auth, Options{Confirm: true}),
+	} {
+		if err == nil || err.ExitCode != ExitSoftware || err.Code != "SCHEMA_SNAPSHOT_INVALID" {
+			t.Errorf("missing %s rule: %v", rule, err)
+		}
 	}
 }

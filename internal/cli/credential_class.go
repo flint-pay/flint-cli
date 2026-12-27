@@ -31,11 +31,12 @@ func (a *App) credentialClassError(command *Command) *CLIError {
 	if credential.Schemes == nil {
 		return nil // Unknown bearer formats are the API's decision.
 	}
-	entry, err := command.safety()
+	index, err := a.operationIndex()
 	if err != nil {
-		return invalidExecutionContract()
+		return cliError(ExitSoftware, errorTypeInternal, "OPERATION_INDEX_FAILED", "Could not read the embedded operation index.")
 	}
-	if entry.Audience == "local" || entry.Audience == "keyless" || credential.Allows(entry) {
+	entry, found := index.CredentialPolicy(command.OperationID)
+	if !found || entry.Audience == "local" || entry.Audience == "keyless" || credential.Allows(entry) {
 		return nil
 	}
 	name := "flint " + strings.ReplaceAll(command.CanonicalName, ".", " ")

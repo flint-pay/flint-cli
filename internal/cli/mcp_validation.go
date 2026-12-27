@@ -79,7 +79,7 @@ func mcpValidateInputs(cmd *Command, entry opindex.Entry, args, controls map[str
 		schema := map[string]any{"type": "object", "properties": properties, "required": required, "additionalProperties": false}
 		problems = append(problems, mcpSchemaProblems(schema, args, mcpInputBodyLocation, "")...)
 	} else {
-		operation, ok := cmd.operation()
+		operation, ok := openAPIOperationByID(cmd.OperationID)
 		if !ok {
 			return nil, usageError("UNKNOWN_OPERATION", "The operation is not in the embedded API contract.", "operation")
 		}

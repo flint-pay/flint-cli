@@ -20,15 +20,8 @@ func commandScopeRequirement(cmd *Command) *opindex.ScopeRequirement {
 	if cmd == nil || cmd.OperationID == "" {
 		return nil
 	}
-	if cmd.contract != nil {
-		return cmd.contract.scopes
-	}
-	operation, _ := cmd.operation()
-	return operationScopeRequirement(operation)
-}
-
-func operationScopeRequirement(operation openAPIOperation) *opindex.ScopeRequirement {
-	if len(operation.FlintRequiredScopes) == 0 {
+	operation, ok := openAPIOperationByID(cmd.OperationID)
+	if !ok || len(operation.FlintRequiredScopes) == 0 {
 		return nil
 	}
 	mode := operation.FlintScopesMode
@@ -37,14 +30,6 @@ func operationScopeRequirement(operation openAPIOperation) *opindex.ScopeRequire
 	}
 	return &opindex.ScopeRequirement{Mode: mode, Scopes: append([]string(nil), operation.FlintRequiredScopes...)}
 }
-
-var catalogScopes = sync.OnceValue(func() map[string]struct{} {
-	names := map[string]struct{}{}
-	for _, scope := range loadOperationMetadata().FlintScopes {
-		names[scope.Name] = struct{}{}
-	}
-	return names
-})
 
 type scopeAccessGroup struct {
 	Group           string   `json:"group"`

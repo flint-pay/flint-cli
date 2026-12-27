@@ -1,11 +1,8 @@
 package cli
 
 import (
-	"context"
 	"encoding/json"
-	apispec "github.com/flint-pay/flint-cli/internal/spec"
 	"strings"
-	"sync"
 )
 
 func listenEndpointID(opts Options) string {
@@ -27,59 +24,20 @@ func listenSelectedTypes(opts Options) []string {
 	return result
 }
 
-type listenContracts struct {
-	byID   map[string]*Command
-	fields map[string]map[string]bool
-}
-
-func bindListenContracts() (*listenContracts, *CLIError) {
-	result := &listenContracts{byID: map[string]*Command{}, fields: map[string]map[string]bool{}}
-	for _, id := range []string{"getWebhookEndpoint", "listWebhookEndpoints", "createWebhookEndpoint", "updateWebhookEndpoint", "signWebhookEndpointDelivery"} {
-		command, e := commandForOperation(id)
-		if e != nil {
-			return nil, e
-		}
-		result.byID[id] = command
-	}
-	result.fields = listenProjectionFields()
-	return result, nil
-}
-
-var listenProjectionFields = sync.OnceValue(func() map[string]map[string]bool {
-	fields := map[string]map[string]bool{}
-	merchant, ok := schemaComponent("MerchantWebhookEnvelope")
-	if !ok {
-		panic("missing merchant webhook envelope")
-	}
-	fields["MerchantWebhookEnvelope"] = listenEnvelopeFields(merchant)
-	for _, name := range apispec.SchemaNames() {
-		if strings.HasPrefix(name, "Webhook_") && strings.HasSuffix(name, "_merchant") {
-			node, _ := schemaComponent(name)
-			fields[name] = listenEnvelopeFields(node)
-		}
-	}
-	return fields
-})
-
-func (source listenDeliverySource) context(ctx context.Context, id string) context.Context {
-	if source.contracts == nil {
-		return ctx
-	}
-	return context.WithValue(ctx, responseContractKey{}, source.contracts.byID[id])
-}
-
 // Stream read resources can have metadata absent from delivered webhook bodies.
-func listenEnvelopeFields(schema map[string]any) map[string]bool {
+// Keep the properties published for this event, including new envelope fields.
+func projectListenEnvelope(raw json.RawMessage, eventType string) (json.RawMessage, error) {
+	schema, ok := schemaComponent("Webhook_" + strings.ReplaceAll(eventType, ".", "_") + "_merchant")
+	if !ok {
+		schema, _ = schemaComponent("MerchantWebhookEnvelope")
+	}
 	allowed := map[string]bool{}
 	seen := map[string]bool{}
 	var visit func(map[string]any)
 	visit = func(node map[string]any) {
 		if ref, ok := node["$ref"].(string); ok && !seen[ref] {
 			seen[ref] = true
-			target, ok := resolveComponentReference(ref)
-			if !ok {
-				panic("webhook envelope references a missing catalog schema")
-			}
+			target, _ := resolveComponentReference(ref)
 			visit(target)
 		}
 		properties, _ := node["properties"].(map[string]any)
@@ -93,19 +51,6 @@ func listenEnvelopeFields(schema map[string]any) map[string]bool {
 		}
 	}
 	visit(schema)
-	return allowed
-}
-
-func projectListenEnvelope(raw json.RawMessage, eventType string) (json.RawMessage, error) {
-	catalog := listenContracts{fields: listenProjectionFields()}
-	return catalog.project(raw, eventType)
-}
-
-func (catalog *listenContracts) project(raw json.RawMessage, eventType string) (json.RawMessage, error) {
-	allowed := catalog.fields["Webhook_"+strings.ReplaceAll(eventType, ".", "_")+"_merchant"]
-	if allowed == nil {
-		allowed = catalog.fields["MerchantWebhookEnvelope"]
-	}
 	var body map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &body); err != nil {
 		return nil, err

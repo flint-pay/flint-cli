@@ -52,7 +52,7 @@ func listenEndpointError(id, reason, message, cursor string) *CLIError {
 	return e
 }
 func (a *App) getListenEndpoint(ctx context.Context, opts Options, source listenDeliverySource, cursor string) (listenEndpoint, *CLIError) {
-	resp, e := a.doRequestWithin(source.context(ctx, "getWebhookEndpoint"), opts.Timeout, source.baseURL, source.key, http.MethodGet, "/v1/webhook-endpoints/"+url.PathEscape(source.endpointID), nil, "", false)
+	resp, e := a.doRequestWithin(ctx, opts.Timeout, source.baseURL, source.key, http.MethodGet, "/v1/webhook-endpoints/"+url.PathEscape(source.endpointID), nil, "", false)
 	if e != nil {
 		if e.HTTPStatus == 404 {
 			return listenEndpoint{}, listenEndpointError(source.endpointID, "not_found", fmt.Sprintf("Endpoint %s wasn't found in this merchant and sandbox.", source.endpointID), cursor)
@@ -93,7 +93,7 @@ func (a *App) prepareListenEndpoint(ctx context.Context, opts Options, source li
 		if token != "" {
 			query.Set("page_token", token)
 		}
-		resp, e := a.doRequestWithin(source.context(ctx, "listWebhookEndpoints"), opts.Timeout, source.baseURL, source.key, http.MethodGet, "/v1/webhook-endpoints?"+query.Encode(), nil, "", false)
+		resp, e := a.doRequestWithin(ctx, opts.Timeout, source.baseURL, source.key, http.MethodGet, "/v1/webhook-endpoints?"+query.Encode(), nil, "", false)
 		if e != nil {
 			return listenEndpoint{}, "", e
 		}
@@ -123,7 +123,7 @@ func (a *App) prepareListenEndpoint(ctx context.Context, opts Options, source li
 		if err != nil {
 			return listenEndpoint{}, "", networkError("IDEMPOTENCY_KEY_FAILED", "Could not generate a listener endpoint idempotency key.", nil)
 		}
-		resp, e := a.doRequestWithin(source.context(ctx, "createWebhookEndpoint"), opts.Timeout, source.baseURL, source.key, http.MethodPost, "/v1/webhook-endpoints", body, key, false)
+		resp, e := a.doRequestWithin(ctx, opts.Timeout, source.baseURL, source.key, http.MethodPost, "/v1/webhook-endpoints", body, key, false)
 		if e != nil {
 			return listenEndpoint{}, "", e
 		}
@@ -144,7 +144,7 @@ func (a *App) prepareListenEndpoint(ctx context.Context, opts Options, source li
 			methods = append(methods, "jwt")
 		}
 		body, _ := json.Marshal(map[string]any{"expected_version": oldest.Version, "status": "active", "enabled_events": []string{"*"}, "signing_methods": methods})
-		resp, e := a.doRequestWithin(source.context(ctx, "updateWebhookEndpoint"), opts.Timeout, source.baseURL, source.key, http.MethodPatch, "/v1/webhook-endpoints/"+url.PathEscape(oldest.ID), body, "", false)
+		resp, e := a.doRequestWithin(ctx, opts.Timeout, source.baseURL, source.key, http.MethodPatch, "/v1/webhook-endpoints/"+url.PathEscape(oldest.ID), body, "", false)
 		if e != nil {
 			if attempt == 0 && (e.Code == "VERSION_CONFLICT" || e.Code == "CONCURRENT_MODIFICATION") {
 				source.endpointID = oldest.ID

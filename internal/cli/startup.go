@@ -271,34 +271,21 @@ func schemaComponent(name string) (map[string]any, bool) {
 	actual, _ := schemaComponents.LoadOrStore(name, node)
 	return actual.(map[string]any), true
 }
-func componentReferenceName(ref string) (string, bool) {
-	name, ok := strings.CutPrefix(ref, "#/components/schemas/")
-	return strings.ReplaceAll(strings.ReplaceAll(name, "~1", "/"), "~0", "~"), ok
-}
-
 func resolveComponentReference(ref string) (map[string]any, bool) {
-	name, ok := componentReferenceName(ref)
+	name, ok := strings.CutPrefix(ref, "#/components/schemas/")
 	if !ok {
 		return nil, false
 	}
+	name = strings.ReplaceAll(strings.ReplaceAll(name, "~1", "/"), "~0", "~")
 	return schemaComponent(name)
 }
 
 // Load only the definitions reachable from this command, including discriminator
 // mapping targets. Full event/catalog inspection still uses loadOpenAPI.
 func commandOpenAPI(cmd *Command, input bool) openAPIDocument {
-	var doc openAPIDocument
-	if cmd.contract != nil {
-		doc.Components.Schemas = cmd.contract.schemas
-	} else {
-		op, _ := cmd.operation()
-		doc.Components.Schemas = commandSchemaGraph(cmd, op, input, !input)
-	}
-	return doc
-}
-
-func commandSchemaGraph(cmd *Command, op openAPIOperation, input, output bool) map[string]map[string]any {
-	schemas := map[string]map[string]any{}
+	doc := openAPIDocument{}
+	doc.Components.Schemas = map[string]map[string]any{}
+	op, _ := openAPIOperationByID(cmd.OperationID)
 	wanted := map[string]bool{}
 	if input {
 		if cmd.InputSchema != "" {
@@ -309,18 +296,11 @@ func commandSchemaGraph(cmd *Command, op openAPIOperation, input, output bool) m
 		for _, parameter := range op.Parameters {
 			collectComponentRefs(parameter["schema"], wanted)
 		}
-	}
-	if output {
+	} else {
 		if cmd.OutputSchema != "" {
 			wanted[cmd.OutputSchema] = true
 		}
-		for _, response := range op.Responses {
-			content, _ := response["content"].(map[string]any)
-			for _, raw := range content {
-				media, _ := raw.(map[string]any)
-				collectComponentRefs(media["schema"], wanted)
-			}
-		}
+		collectComponentRefs(responseSchema(op.Responses), wanted)
 	}
 	for len(wanted) > 0 {
 		var name string
@@ -328,15 +308,13 @@ func commandSchemaGraph(cmd *Command, op openAPIOperation, input, output bool) m
 			break
 		}
 		delete(wanted, name)
-		if _, ok := schemas[name]; ok {
+		if _, ok := doc.Components.Schemas[name]; ok {
 			continue
 		}
-		node, ok := schemaComponent(name)
-		if !ok || node == nil {
-			panic("missing catalog component: " + name)
+		if node, ok := schemaComponent(name); ok {
+			doc.Components.Schemas[name] = node
+			collectComponentRefs(node, wanted)
 		}
-		schemas[name] = node
-		collectComponentRefs(node, wanted)
 	}
-	return schemas
+	return doc
 }

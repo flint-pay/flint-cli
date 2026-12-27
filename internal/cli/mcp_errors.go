@@ -136,7 +136,7 @@ func (a *App) mcpLocalError(cmd *Command, args map[string]any, opts Options, pol
 	envelope := a.mcpErrorEnvelope(cmd, args, opts, policy, e, environment)
 	// Errors can include arbitrary API detail objects and echoed credentials.
 	value, _ := normalizeOutput(envelope)
-	masked, _, fields := maskMCPResult(nil, value, "")
+	masked, _, fields := maskMCPResult("", value, "")
 	raw, _ := mcpCompactJSON(masked)
 	result := map[string]any{
 		"content": []map[string]any{{"type": "text", "text": string(raw)}}, "isError": true,

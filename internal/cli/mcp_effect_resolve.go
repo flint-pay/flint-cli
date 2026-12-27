@@ -104,16 +104,11 @@ func (a *App) mcpResolvePreparedEffect(ctx context.Context, entry opindex.Entry,
 		if !canRead {
 			return nil
 		}
-		operation, ok := matchPublicRoute(http.MethodGet, path)
+		operation, ok := matchPublicOperation(http.MethodGet, path)
 		if !ok {
 			return nil
 		}
-		command, catalogErr := commandForOperation(operation.OperationID)
-		if catalogErr != nil {
-			note = "Amount lookup could not resolve the embedded operation contract."
-			return nil
-		}
-		readCtx := context.WithValue(ctx, responseContractKey{}, command)
+		readCtx := context.WithValue(ctx, responseContractKey{}, &Command{OperationID: operation.OperationID})
 		response, e := a.doRequestWithin(readCtx, opts.Timeout, baseURL, key, http.MethodGet, path, nil, "", opts.Debug)
 		if e != nil {
 			note = "Amount lookup failed (" + e.Code + "); Flint will resolve the final amount when executing."

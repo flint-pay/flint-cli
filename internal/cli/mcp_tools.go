@@ -824,7 +824,7 @@ func mcpBaseDescription(cmd *Command) string {
 	if before, after, found := strings.Cut(description, ";"); found && strings.Contains(after, "--") {
 		description = strings.TrimSpace(before)
 	}
-	if operation, ok := cmd.operation(); ok {
+	if operation, ok := openAPIOperationByID(cmd.OperationID); ok {
 		if text := mcpLeadingSentences(operation.Description, 200); len(text) > len(description)+1 {
 			description = text
 		}

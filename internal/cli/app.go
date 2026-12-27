@@ -60,11 +60,7 @@ func (a *App) Run(argv []string) int {
 	if len(argv) > 0 && argv[0] == "__complete" {
 		return a.runCompletionWords(argv[1:])
 	}
-	var bound *Command
-	if a.mcpGate != nil {
-		bound = a.mcpGate.command
-	}
-	cmd, opts, help, parseErr := parseInvocation(a.Registry, argv, bound)
+	cmd, opts, help, parseErr := parseInvocation(a.Registry, argv)
 	applyEnvironmentOptions(&opts)
 	if parseErr != nil {
 		return a.fail(parseErr, opts)
@@ -102,16 +98,7 @@ func (a *App) Run(argv []string) int {
 		ctx = context.Background()
 	}
 	ctx = withOAuthContext(ctx, resolved.ContextID)
-	effective := cmd
-	if opts.rawCommand != nil {
-		effective = opts.rawCommand
-	} else if bound != nil && bound.CanonicalName == cmd.CanonicalName {
-		effective = bound
-	}
-	effective, invalid := resolveExecutionCommand(effective)
-	if invalid != nil {
-		return a.fail(invalid, opts)
-	}
+	effective := resolveAPICommand(cmd, opts)
 	paths, pathErr := outputPaths(opts)
 	if pathErr != nil {
 		return a.fail(pathErr, opts)
@@ -121,7 +108,6 @@ func (a *App) Run(argv []string) int {
 			return a.fail(pathErr, opts)
 		}
 	}
-
 	idempotencyKey, errKey := requestIdempotencyKey(effective, opts)
 	if errKey != nil {
 		return a.fail(errKey, opts)
@@ -198,7 +184,7 @@ func (a *App) Run(argv []string) int {
 			return a.fail(e, opts)
 		}
 	}
-	if a.mcpGate == nil && effective.OperationID != invoiceCreateOperation && effective.OperationID != "revokeAPIKey" {
+	if a.mcpGate == nil && effective.OperationID != "createInvoice" && effective.OperationID != "revokeAPIKey" {
 		if e := a.confirmCommand(effective, authContext, opts); e != nil {
 			return a.fail(e, opts)
 		}
@@ -324,21 +310,28 @@ func (a *App) confirmOperation(cmd *Command, authContext AuthContext, opts Optio
 		return nil
 	}
 	environment := normalizeEnvironment(authContext.Environment)
-	var entry opindex.Entry
-	if cmd.OperationID != "" && !cmd.Local {
-		var err error
-		entry, err = cmd.safety()
-		if err != nil {
-			return invalidExecutionContract()
-		}
-	} else if !unknownRawOperation(cmd) {
-		index, err := a.operationIndex()
-		if err != nil {
-			return invalidExecutionContract()
-		}
-		entry, _ = index.Lookup(cmd.CanonicalName)
+	var index *opindex.Index
+	var err error
+	knownRoute := cmd.OperationID != "" && !cmd.Local
+	if knownRoute {
+		index, err = scopeRequirementIndex()
+	} else {
+		index, err = a.operationIndex()
 	}
-	needs := selfRevocation || terminalConfirmationRequired(entry, environment)
+	if err != nil {
+		return cliError(ExitSoftware, errorTypeInternal, "SCHEMA_SNAPSHOT_INVALID", "The operation's confirmation rule could not be read: "+err.Error())
+	}
+	var entry opindex.Entry
+	var found bool
+	if knownRoute {
+		entry, found = index.OperationSafety(cmd.OperationID)
+		if !found {
+			return cliError(ExitSoftware, errorTypeInternal, "SCHEMA_SNAPSHOT_INVALID", "The operation's confirmation rule could not be read.")
+		}
+	} else {
+		entry, found = index.Lookup(cmd.CanonicalName)
+	}
+	needs := selfRevocation || found && terminalConfirmationRequired(entry, environment)
 	if unknownRawOperation(cmd) {
 		// No contract classification exists for forward-compatible raw routes.
 		needs = cmd.Method == "DELETE" || cmd.Mutation && (environment == "live" || environment == environmentUnverified)

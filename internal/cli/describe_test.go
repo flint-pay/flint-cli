@@ -168,7 +168,7 @@ func TestDescribeCompositeAndRawInputs(t *testing.T) {
 	}
 	invoice := describe("invoices.create")
 	if invoice.Irreversible || !strings.Contains(invoice.ConfirmWhen, "issue or scheduled_issue_at") ||
-		!createsUnscheduledInvoiceDraft(&Command{OperationID: invoiceCreateOperation}, preparedRequest{BodyValue: map[string]any{}}) {
+		!createsUnscheduledInvoiceDraft(&Command{OperationID: "createInvoice"}, preparedRequest{BodyValue: map[string]any{}}) {
 		t.Fatal(invoice)
 	}
 	listen, trigger := describe("listen"), describe("trigger")

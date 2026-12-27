@@ -458,3 +458,31 @@ func TestRequestBudgetFederationObeysServerRetry(t *testing.T) {
 		}
 	}
 }
+
+func TestOrderPayLookupTimeout(t *testing.T) {
+	app, out, _ := testApp(t, "http://127.0.0.1:1")
+	auth := authContextJSON("sandbox")
+	synctest.Test(t, func(t *testing.T) {
+		reads := 0
+		app.HTTPClient = &http.Client{Transport: listenRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			switch r.Method + " " + r.URL.RequestURI() {
+			case "GET /v1/auth-context":
+				return outcomeResponse(200, "req_auth", auth), nil
+			case "GET /v1/orders/ord_fixture?expand=payment_intents":
+				reads++
+				<-r.Context().Done()
+				return nil, r.Context().Err()
+			default:
+				t.Fatalf("unexpected payment request: %s %s", r.Method, r.URL)
+				return nil, nil
+			}
+		})}
+		exit, body := runJSON(t, app, out, "orders", "pay", "ord_fixture", "--payment-source-token", "pm_fixture", "--idempotency-key", "saved-action", "--timeout", "3s")
+		recovery, ok := lookupPathValue(body, "error.details.recovery_reads").([]any)
+		message, _ := lookupPathValue(body, "error.message").(string)
+		if reads != 1 || exit != ExitNetwork || lookupPathValue(body, "error.code") != "CLIENT_TIMEOUT" || !ok || len(recovery) != 0 ||
+			!strings.Contains(message, "Read the affected resources and request logs before retrying.") || strings.Contains(message, "/v1/orders") {
+			t.Fatalf("reads=%d exit=%d response=%s", reads, exit, out)
+		}
+	})
+}

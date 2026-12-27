@@ -77,8 +77,10 @@ func (a *App) localTrigger(cmd *Command, opts Options) int {
 			break
 		}
 	}
-	if e := bindTriggerOperations(recipe.Steps); e != nil {
-		return a.fail(e, opts)
+	for _, step := range recipe.Steps {
+		if _, ok := triggerOperation(step.OperationID); !ok {
+			return a.fail(usageError("TRIGGER_EVENT_UNSUPPORTED", "Recipe requires an operation missing from this CLI: "+step.OperationID, "event_type"), opts)
+		}
 	}
 	resolved, _, err := a.resolveConfig(opts)
 	if err != nil {
@@ -105,7 +107,7 @@ func (a *App) localTrigger(cmd *Command, opts Options) int {
 		ctx = context.WithValue(ctx, oauthSessionKey{}, &oauthSession{Profile: resolved.ProfileName, GrantID: auth.OAuthGrantID, ContextID: auth.ContextID, SessionID: auth.OAuthSessionID, MerchantID: auth.MerchantID, SandboxID: auth.SandboxID, Environment: auth.Environment})
 	}
 	for _, step := range recipe.Steps {
-		operation := step.command
+		operation, _ := triggerOperation(step.OperationID)
 		if step.Credential == "" {
 			if e := commandPermissionError(operation, auth, resolved.ProfileName); e != nil {
 				return a.fail(e, opts)
@@ -185,19 +187,19 @@ func triggerResumeCommand(event, prefix string, opts Options) string {
 }
 
 func triggerOperation(id string) (*Command, bool) {
-	command, e := commandForOperation(id)
-	return command, e == nil
-}
-
-func bindTriggerOperations(steps []triggerStep) *CLIError {
-	for i := range steps {
-		command, e := commandForOperation(steps[i].OperationID)
-		if e != nil {
-			return e
-		}
-		steps[i].command = command
+	index, err := scopeRequirementIndex()
+	if err != nil {
+		return nil, false
 	}
-	return nil
+	route, found := index.OperationSafety(id)
+	if !found {
+		return nil, false
+	}
+	operation, found := openAPIOperationByID(id)
+	if !found {
+		return nil, false
+	}
+	return &Command{OperationID: id, Method: route.Method, APIPath: route.Path, InputSchema: requestSchemaName(operation.RequestBody), OutputSchema: responseSchemaName(operation.Responses)}, true
 }
 
 // The plan interval and margin are run inputs; the source is a replayed keyed create.
@@ -268,11 +270,6 @@ func triggerResolve(value any, results map[string]any) (any, *CLIError) {
 }
 
 func (a *App) runTrigger(ctx context.Context, recipe triggerRecipe, entry triggerEntry, opts Options, auth AuthContext, key, baseURL, prefix string) (map[string]any, *CLIError) {
-	if len(recipe.Steps) > 0 && recipe.Steps[0].command == nil {
-		if e := bindTriggerOperations(recipe.Steps); e != nil {
-			return nil, e
-		}
-	}
 	records := []map[string]any{}
 	results := map[string]any{}
 	ids := map[string]any{}
@@ -318,7 +315,7 @@ func (a *App) runTrigger(ctx context.Context, recipe triggerRecipe, entry trigge
 		}
 	}
 	for _, step := range recipe.Steps {
-		operation := step.command
+		operation, _ := triggerOperation(step.OperationID)
 		path := operation.APIPath
 		for name, ref := range step.Path {
 			value, e := triggerResolve(ref, results)

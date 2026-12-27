@@ -54,8 +54,6 @@ type Arg struct {
 }
 
 type Command struct {
-	contract            *executionContract
-	rawRouteMatched     bool
 	Section             string                `json:"section"`
 	Audience            string                `json:"audience"`
 	Kind                string                `json:"kind,omitempty"`
@@ -150,7 +148,6 @@ type Options struct {
 	Raw             map[string][]string
 	Positionals     []string
 
-	rawCommand            *Command
 	booleanFlags          map[string]bool
 	allowMissingProfile   bool
 	streamCommand         bool

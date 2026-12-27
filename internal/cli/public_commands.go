@@ -468,7 +468,18 @@ func applyPublicOperationMetadata(command *Command) {
 			command.Supports.Pagination = true
 		}
 	}
-	command.ResponseMediaType = responseMediaType(operation)
+	for status, response := range operation.Responses {
+		if !strings.HasPrefix(status, "2") {
+			continue
+		}
+		content, _ := response["content"].(map[string]any)
+		if _, ok := content["application/pdf"]; ok {
+			command.ResponseMediaType = "application/pdf"
+		}
+	}
+	if command.OperationID == "getReportDownload" {
+		command.ResponseMediaType = "text/csv"
+	}
 	if command.OperationID == "getOpenAPISpec" {
 		// A contract contains example IDs, not retrieved merchant resources.
 		command.Get = false
@@ -479,19 +490,4 @@ func applyPublicOperationMetadata(command *Command) {
 		command.Get = false
 		command.Supports.WaitFor = false
 	}
-}
-
-func responseMediaType(operation openAPIOperation) string {
-	if operation.OperationID == "getReportDownload" {
-		return "text/csv"
-	}
-	for status, response := range operation.Responses {
-		if strings.HasPrefix(status, "2") {
-			content, _ := response["content"].(map[string]any)
-			if _, ok := content["application/pdf"]; ok {
-				return "application/pdf"
-			}
-		}
-	}
-	return ""
 }

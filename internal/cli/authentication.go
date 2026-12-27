@@ -24,21 +24,13 @@ func embeddedSnapshotHash() string {
 }
 
 func matchPublicOperation(method, path string) (openAPIOperation, bool) {
-	op, found := matchPublicRoute(method, path)
-	if !found {
-		return op, false
-	}
-	return openAPIOperationByID(op.OperationID)
-}
-
-func matchPublicRoute(method, path string) (openAPIOperation, bool) {
 	doc := loadOperationMetadata()
 	parsed, parseErr := url.Parse(path)
 	if parseErr != nil {
 		return openAPIOperation{}, false
 	}
 	if operation, ok := doc.Paths[parsed.Path][strings.ToLower(method)]; ok {
-		return operation, true
+		return openAPIOperationByID(operation.OperationID)
 	}
 	actual := strings.Split(parsed.Path, "/")
 	bestScore := -1
@@ -68,7 +60,7 @@ func matchPublicRoute(method, path string) (openAPIOperation, bool) {
 	if bestScore < 0 {
 		return openAPIOperation{}, false
 	}
-	return best, true
+	return openAPIOperationByID(best.OperationID)
 }
 
 // Resolve raw API safety metadata before both flag validation and execution.
@@ -82,13 +74,15 @@ func resolveAPICommand(command *Command, opts Options) *Command {
 	resolved.APIPath = opts.Positionals[1]
 	resolved.Mutation = resolved.Method != "GET" && resolved.Method != "HEAD"
 	resolved.Destructive = resolved.Method == "DELETE"
-	if operation, ok := matchPublicRoute(resolved.Method, resolved.APIPath); ok {
-		resolved.rawRouteMatched = true
+	if operation, ok := matchPublicOperation(resolved.Method, resolved.APIPath); ok {
 		resolved.OperationID = operation.OperationID
 		resolved.Security = operation.Security
 		resolved.AuthRequired = metadataAuthRequired(operation.Security)
 		resolved.Mutation = resolved.Mutation || operation.OperationID == "authorizePartnerInstall"
 		resolved.Destructive = operation.FlintDestructive
+		metadata := &Command{OperationID: operation.OperationID}
+		applyPublicOperationMetadata(metadata)
+		resolved.ResponseMediaType = metadata.ResponseMediaType
 	}
 	// Raw request metadata is conservative; confirmation uses opindex safety.
 	resolved.Sensitive = resolved.Mutation
@@ -149,13 +143,6 @@ func oauthAuthorizationEnvironment(command *Command, opts Options) string {
 func (a *App) authenticateCommand(ctx context.Context, command *Command, opts Options, resolved ResolvedConfig) (string, string, authContextEnvelope, *CLIError) {
 	ctx = withOAuthContext(ctx, resolved.ContextID)
 	envelope := authContextEnvelope{}
-	if command.OperationID != "" && command.contract == nil {
-		var catalogErr *CLIError
-		command, catalogErr = resolveExecutionCommand(command)
-		if catalogErr != nil {
-			return "", "", envelope, catalogErr
-		}
-	}
 	if e := a.credentialClassError(command); e != nil {
 		return "", "", envelope, e
 	}
