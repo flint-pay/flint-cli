@@ -149,9 +149,12 @@ func oauthAuthorizationEnvironment(command *Command, opts Options) string {
 func (a *App) authenticateCommand(ctx context.Context, command *Command, opts Options, resolved ResolvedConfig) (string, string, authContextEnvelope, *CLIError) {
 	ctx = withOAuthContext(ctx, resolved.ContextID)
 	envelope := authContextEnvelope{}
-	command, catalogErr := resolveExecutionCommand(command)
-	if catalogErr != nil {
-		return "", "", envelope, catalogErr
+	if command.OperationID != "" && command.contract == nil {
+		var catalogErr *CLIError
+		command, catalogErr = resolveExecutionCommand(command)
+		if catalogErr != nil {
+			return "", "", envelope, catalogErr
+		}
 	}
 	if e := a.credentialClassError(command); e != nil {
 		return "", "", envelope, e
