@@ -73,10 +73,7 @@ func embeddedInitialCLIScopes() []string {
 }
 
 func embeddedAllowedCLIScopes() []string {
-	doc, err := loadOpenAPI()
-	if err != nil {
-		panic("load embedded OpenAPI allowed CLI scopes: " + err.Error())
-	}
+	doc := loadOperationMetadata()
 	if len(doc.FlintCLIAllowed) > 0 {
 		return append([]string(nil), doc.FlintCLIAllowed...)
 	}
@@ -101,28 +98,35 @@ func embeddedAllowedCLIScopes() []string {
 	return result
 }
 
+type conditionalScope struct {
+	Scopes []string `json:"scopes"`
+	When   string   `json:"when"`
+}
+
 type openAPIOperation struct {
-	Tags                []string                  `json:"tags"`
-	Security            []map[string][]string     `json:"security"`
-	OperationID         string                    `json:"operationId"`
-	Summary             string                    `json:"summary"`
-	Description         string                    `json:"description"`
-	Parameters          []map[string]any          `json:"parameters"`
-	RequestBody         map[string]any            `json:"requestBody"`
-	Responses           map[string]map[string]any `json:"responses"`
-	FlintRouteClass     string                    `json:"x-flint-route-class"`
-	FlintAudience       string                    `json:"x-flint-audience"`
-	FlintCLIAction      string                    `json:"x-flint-cli-action"`
-	FlintDestructive    bool                      `json:"x-flint-destructive"`
-	FlintRequiredScopes []string                  `json:"x-flint-required-scopes"`
-	FlintScopesMode     string                    `json:"x-flint-required-scopes-mode"`
+	Tags                   []string                  `json:"tags"`
+	Security               []map[string][]string     `json:"security"`
+	OperationID            string                    `json:"operationId"`
+	Summary                string                    `json:"summary"`
+	Description            string                    `json:"description"`
+	Parameters             []map[string]any          `json:"parameters"`
+	RequestBody            map[string]any            `json:"requestBody"`
+	Responses              map[string]map[string]any `json:"responses"`
+	FlintRouteClass        string                    `json:"x-flint-route-class"`
+	FlintAudience          string                    `json:"x-flint-audience"`
+	FlintCLIAction         string                    `json:"x-flint-cli-action"`
+	FlintDestructive       bool                      `json:"x-flint-destructive"`
+	FlintRequiredScopes    []string                  `json:"x-flint-required-scopes"`
+	FlintScopesMode        string                    `json:"x-flint-required-scopes-mode"`
+	FlintRequiredMode      string                    `json:"x-flint-required-mode"`
+	FlintConditionalScopes []conditionalScope        `json:"x-flint-conditional-scopes"`
 }
 
 func openAPIOperationByID(operationID string) (openAPIOperation, bool) {
 	if !fullSnapshotLoaded.Load() {
 		cached, _ := indexedOperations.LoadOrStore(operationID, sync.OnceValue(func() operationLookup {
 			var op openAPIOperation
-			ok := apispec.Startup().Operation(operationID, &op)
+			ok := apispec.Operation(operationID, &op)
 			return operationLookup{op, ok}
 		}))
 		result := cached.(func() operationLookup)()
@@ -193,8 +197,19 @@ func expansionValues(operationID string) ([]string, error) {
 }
 
 func loadOpenAPI() (openAPIDocument, error) {
+	if !fullSnapshotLoaded.Load() {
+		loadSnapshot(nil)
+	}
+	return openAPICached, openAPIErr
+}
+
+func loadSnapshot(source []byte) {
 	openAPIOnce.Do(func() {
-		openAPIErr = json.Unmarshal(apispec.OpenAPI, &openAPICached)
+		if source == nil {
+			source = apispec.OpenAPI()
+		}
+		snapshotBytes = source
+		openAPIErr = json.Unmarshal(source, &openAPICached)
 		openAPIOperations = map[string]openAPIOperation{}
 		for _, methods := range openAPICached.Paths {
 			for _, op := range methods {
@@ -205,7 +220,6 @@ func loadOpenAPI() (openAPIDocument, error) {
 		}
 		fullSnapshotLoaded.Store(true)
 	})
-	return openAPICached, openAPIErr
 }
 
 var fullSnapshotLoaded atomic.Bool
@@ -214,6 +228,7 @@ var (
 	openAPIOperations map[string]openAPIOperation
 	openAPIOnce       sync.Once
 	openAPICached     openAPIDocument
+	snapshotBytes     []byte
 	openAPIErr        error
 )
 
@@ -254,7 +269,7 @@ func requestBodySchema(c *Command) (map[string]any, *CLIError) {
 }
 
 func commandSchema(c *Command, input bool) (map[string]any, *CLIError) {
-	doc := commandOpenAPI(c)
+	doc := commandOpenAPI(c, input)
 	name := c.OutputSchema
 	if input {
 		name = c.InputSchema
@@ -666,15 +681,12 @@ func commandNameSuggestions(r *Registry, input string, groups bool) []string {
 }
 
 func errorCatalogTypes() []string {
-	doc, err := loadOpenAPI()
-	if err != nil {
-		panic("load embedded OpenAPI error types: " + err.Error())
-	}
+	schema, _ := schemaComponent("ErrorObject")
 	types := map[string]bool{}
 	for _, typ := range localErrorTypes {
 		types[typ] = true
 	}
-	properties, _ := doc.Components.Schemas["ErrorObject"]["properties"].(map[string]any)
+	properties, _ := schema["properties"].(map[string]any)
 	typeSchema, _ := properties["type"].(map[string]any)
 	apiTypes, _ := typeSchema["enum"].([]any)
 	for _, raw := range apiTypes {
@@ -777,10 +789,7 @@ func eventCatalogFor(match func(string) bool) (map[string]any, error) {
 
 // eventTypeSummaries lists every webhook event type with its one-line summary.
 func eventTypeSummaries() ([]map[string]string, error) {
-	doc, err := loadOpenAPI()
-	if err != nil {
-		return nil, err
-	}
+	doc := loadOperationMetadata()
 	summaries := make([]map[string]string, 0, len(doc.Webhooks))
 	for eventType, rawPath := range doc.Webhooks {
 		summary, _ := lookupPath(rawPath, "post.summary")

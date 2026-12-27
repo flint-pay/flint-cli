@@ -20,8 +20,7 @@ func unknownRawOperation(cmd *Command) bool {
 }
 
 func embeddedSnapshotHash() string {
-	digest := sha256.Sum256(apispec.OpenAPI)
-	return hex.EncodeToString(digest[:])
+	return apispec.SnapshotHash()
 }
 
 func matchPublicOperation(method, path string) (openAPIOperation, bool) {

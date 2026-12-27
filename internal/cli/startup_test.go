@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -38,20 +37,20 @@ func TestStartupRegistryParity(t *testing.T) {
 			}
 		}
 	}
-	file := filepath.Join(t.TempDir(), "startup.json")
-	if err := GenerateStartupIndex(file); err != nil {
-		t.Fatal(err)
-	}
-	regenerated, err := os.ReadFile(file)
+	source, err := os.ReadFile("../spec/openapi.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	checked, err := os.ReadFile("../spec/startup.json")
+	regenerated, err := packRegistry(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked, err := os.ReadFile("../spec/data/catalog.bin")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(regenerated, checked) {
-		t.Fatal("startup generation is not reproducible; run go generate ./internal/cli")
+		t.Fatal("catalog generation is not reproducible; run go generate ./internal/cli")
 	}
 	// Registries are per App: parser/test changes cannot corrupt later callers.
 	got.Commands[0].Description = "changed"
@@ -67,11 +66,11 @@ func TestStartupOperationIndexParity(t *testing.T) {
 	for _, cmd := range registry.Commands {
 		commands = append(commands, opindex.Command{Name: cmd.Name, CanonicalName: cmd.CanonicalName, Title: cmd.Description, Method: cmd.Method, Path: cmd.APIPath, OperationID: cmd.OperationID, Aliases: cmd.Aliases, Local: cmd.Local, MCPHidden: cmd.MCPHidden && cmd.Name != "trigger", Mutation: cmd.Mutation, Get: cmd.Get, Stream: cmd.Stream, Paginated: cmd.Supports.Pagination})
 	}
-	full, err := opindex.New(commands, apispec.OpenAPI)
+	full, err := opindex.New(commands, apispec.OpenAPI())
 	if err != nil {
 		t.Fatal(err)
 	}
-	compact, err := opindex.New(commands, apispec.Startup().Metadata)
+	compact, err := opindex.New(commands, catalogMetadata())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +97,7 @@ func TestStartupLazyInvocation(t *testing.T) {
 	app := New(BuildInfo{Version: "test"})
 	app.Stdout, app.Stderr = io.Discard, io.Discard
 	app.IsTTY = func() bool { return false }
-	for _, args := range [][]string{{"version"}, {"--help"}, {"customers", "list", "--help"}} {
+	for _, args := range [][]string{{"version"}, {"customers", "list", "--help"}} {
 		if code := app.Run(args); code != 0 {
 			t.Fatalf("%v exit %d", args, code)
 		}
@@ -106,6 +105,12 @@ func TestStartupLazyInvocation(t *testing.T) {
 	if fullSnapshotLoaded.Load() {
 		t.Fatal("help/version decoded full snapshot")
 	}
+	commandSections.Range(func(key, _ any) bool {
+		if key != "commands/local" && key != "commands/api/customers" {
+			t.Errorf("targeted help loaded unrelated command section %q", key)
+		}
+		return true
+	})
 	apiCalls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -252,5 +257,106 @@ func mutateStartupValue(value reflect.Value) {
 		if value.CanSet() {
 			value.SetBool(!value.Bool())
 		}
+	}
+}
+
+// Run independently of tests that preload the full spec. This exercises the
+// command sharding and raw route matcher that real CLI processes use.
+func TestCatalogOperationParity(t *testing.T) {
+	if os.Getenv("FLINT_CATALOG_PARITY_CHILD") != "1" {
+		child := exec.Command(os.Args[0], "-test.run=^TestCatalogOperationParity$")
+		child.Env = append(os.Environ(), "FLINT_CATALOG_PARITY_CHILD=1")
+		if out, err := child.CombinedOutput(); err != nil {
+			t.Fatalf("catalog parity: %v\n%s", err, out)
+		}
+		return
+	}
+	source, err := os.ReadFile("../spec/openapi.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var full openAPIDocument
+	if err := json.Unmarshal(source, &full); err != nil {
+		t.Fatal(err)
+	}
+	expected, err := opindex.New(nil, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	compact, err := scopeRequirementIndex()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fullRegistry := NewRegistry()
+	for _, cmd := range fullRegistry.Commands {
+		for _, path := range append([][]string{cmd.Path}, cmd.AliasPaths...) {
+			words := append(append([]string{}, path[1:]...), "fixture")
+			got := resolveCatalogCommand(words)
+			want := fullRegistry.treeSnapshot().Resolve(words)
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("sharded command resolution differs for %v", words)
+			}
+		}
+	}
+	for path, methods := range full.Paths {
+		for method, want := range methods {
+			id := want.OperationID
+			actualPath := strings.Split(path, "/")
+			for i, segment := range actualPath {
+				if strings.HasPrefix(segment, "{") {
+					actualPath[i] = "catalog_fixture_id"
+				}
+			}
+			got, ok := matchPublicOperation(strings.ToUpper(method), strings.Join(actualPath, "/"))
+			if !ok || got.OperationID != id || !reflect.DeepEqual(got.Parameters, want.Parameters) ||
+				!reflect.DeepEqual(got.RequestBody, want.RequestBody) {
+				t.Fatalf("%s %s: route, parameters or request schema differ (resolved %s)", method, path, got.OperationID)
+			}
+			expectedPolicy, _ := expected.OperationSafety(id)
+			policy, found := compact.OperationSafety(id)
+			if !found || !reflect.DeepEqual(policy, expectedPolicy) {
+				t.Fatalf("%s: scope, credential or effect metadata differ", id)
+			}
+			for _, env := range []string{"sandbox", "live", environmentUnverified} {
+				if terminalConfirmationRequired(policy, env) != terminalConfirmationRequired(expectedPolicy, env) {
+					t.Fatalf("%s: confirmation differs in %s", id, env)
+				}
+			}
+			// Compare the execution classifier against the uncompressed spec,
+			// including operations with no dedicated named command.
+			probe := &Command{OperationID: id}
+			wantKey := "none"
+			for _, parameter := range want.Parameters {
+				if parameter["in"] == "header" && parameter["name"] == "Idempotency-Key" {
+					wantKey = "optional"
+					if parameter["required"] == true {
+						wantKey = "required"
+					}
+				}
+			}
+			if key := commandIdempotencyClass(probe); key != wantKey {
+				t.Fatalf("%s: idempotency = %s, spec = %s", id, key, wantKey)
+			}
+			var wantScope *opindex.ScopeRequirement
+			if len(want.FlintRequiredScopes) > 0 {
+				mode := want.FlintScopesMode
+				if mode == "" {
+					mode = "all"
+				}
+				wantScope = &opindex.ScopeRequirement{Mode: mode, Scopes: want.FlintRequiredScopes}
+			}
+			if !reflect.DeepEqual(commandScopeRequirement(probe), wantScope) {
+				t.Fatalf("%s: scope requirement differs", id)
+			}
+			if name := apispec.OperationCommand(id); name != "" {
+				cmd, ok := fullRegistry.ByName(name)
+				if !ok || cmd.OperationID != id {
+					t.Fatalf("%s: wrong describe command %q", id, name)
+				}
+			}
+		}
+	}
+	if fullSnapshotLoaded.Load() {
+		t.Fatal("catalog parity exercised the full-snapshot fallback")
 	}
 }

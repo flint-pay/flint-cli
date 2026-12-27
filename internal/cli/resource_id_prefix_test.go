@@ -15,7 +15,7 @@ import (
 // steer users to the wrong resource.
 func TestResourceIDPrefixesMatchSnapshotExamples(t *testing.T) {
 	var doc any
-	if err := json.Unmarshal(apispec.OpenAPI, &doc); err != nil {
+	if err := json.Unmarshal(apispec.OpenAPI(), &doc); err != nil {
 		t.Fatal(err)
 	}
 	exampleID := regexp.MustCompile(`^[a-z]+_[0-9A-Za-z]{10,}$`)

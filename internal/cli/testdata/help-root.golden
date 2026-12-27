@@ -23,6 +23,7 @@ Developer tools:
   config                           Read, set, unset, and validate CLI configuration
   context                          List and switch authorized contexts
   demo-sessions                    Demo and test-drive sessions.
+  describe                         Summarize one command or API operation offline
   doctor                           Show the API server, credential source, and profile; check connectivity, access, scopes, and API compatibility
   help                             Command help, reference topics, and offline search
   history                          List or clear recent Flint resource IDs

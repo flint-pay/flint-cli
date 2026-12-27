@@ -47,6 +47,9 @@ func (r *Registry) commandTree() *CommandTree {
 func (r *Registry) resolveWords(words []string) CommandResolution {
 	resolution := r.treeSnapshot().Resolve(words)
 	if resolution.Command == nil && r.localOnly {
+		if exact := resolveCatalogCommand(words); exact.Command != nil {
+			return exact
+		}
 		r.ensureAPICommands()
 		resolution = r.treeSnapshot().Resolve(words)
 	}
@@ -58,10 +61,7 @@ func newCommandTree(commands []*Command) *CommandTree {
 	tops := map[string][]*Command{}
 	for _, cmd := range commands {
 		words := cmd.Path[1:]
-		tree.byWords[strings.Join(words, " ")] = cmd
-		for _, alias := range cmd.AliasPaths {
-			tree.byWords[strings.Join(alias[1:], " ")] = cmd
-		}
+		tree.indexWords(cmd)
 		if commandOwned(cmd) {
 			cmd.Audience = "local"
 			cmd.Kind = "cli"
@@ -201,7 +201,14 @@ func commandWords(words []string) []string {
 	return result
 }
 
-func (tree *CommandTree) Resolve(words []string) CommandResolution {
+func (tree *CommandTree) indexWords(cmd *Command) {
+	tree.byWords[strings.Join(cmd.Path[1:], " ")] = cmd
+	for _, alias := range cmd.AliasPaths {
+		tree.byWords[strings.Join(alias[1:], " ")] = cmd
+	}
+}
+
+func (tree *CommandTree) resolveCommand(words []string) CommandResolution {
 	offset := 0
 	if len(words) > 0 && words[0] == "flint" {
 		words = words[1:]
@@ -211,6 +218,18 @@ func (tree *CommandTree) Resolve(words []string) CommandResolution {
 		if cmd := tree.byWords[strings.Join(commandWords(words[:n]), " ")]; cmd != nil {
 			return CommandResolution{Command: cmd, Consumed: n + offset, Arguments: words[n:]}
 		}
+	}
+	return CommandResolution{}
+}
+
+func (tree *CommandTree) Resolve(words []string) CommandResolution {
+	if exact := tree.resolveCommand(words); exact.Command != nil {
+		return exact
+	}
+	offset := 0
+	if len(words) > 0 && words[0] == "flint" {
+		words = words[1:]
+		offset = 1
 	}
 	if group := tree.Groups[strings.Join(commandWords(words), ".")]; group != nil {
 		return CommandResolution{Group: group, Consumed: len(words) + offset}

@@ -1411,8 +1411,8 @@ var mcpControlHelp = []map[string]string{
 // one-line summary, plus how deliveries are signed and retried.
 func mcpEventList() (map[string]any, *CLIError) {
 	summaries, err := eventTypeSummaries()
-	doc, docErr := loadOpenAPI()
-	if err != nil || docErr != nil {
+	doc := loadOperationMetadata()
+	if err != nil {
 		return nil, cliError(ExitUsage, errorTypeInternal, "SCHEMA_SNAPSHOT_INVALID", "The embedded webhook catalog could not be read.")
 	}
 	data := map[string]any{

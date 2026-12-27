@@ -18,6 +18,7 @@ Developer tools:
   flint context switch [<context_id>]                               Choose the active merchant and environment
   flint demo-sessions create                                        Create demo session
   flint demo-sessions reset <demo_session_id>                       Reset demo session
+  flint describe <command>...                                       Summarize one command or API operation offline
   flint doctor                                                      Show the API server, credential source, and profile; check connectivity, access, scopes, and API compatibility
   flint help [<topic>...]                                           Show command help or an offline reference topic
   flint help search <query>...                                      Find commands, webhook events, and reference topics offline

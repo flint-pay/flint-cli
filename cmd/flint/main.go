@@ -39,6 +39,10 @@ func run(argv []string) (exitCode int) {
 			exitCode = cli.ExitSoftware
 		}
 	}()
+	if err := apispec.CheckCatalog(schemaHash); err != nil {
+		fmt.Fprintln(os.Stderr, "Flint could not verify its embedded command catalog. Reinstall the CLI or regenerate the catalog before building.")
+		return cli.ExitSoftware
+	}
 	ctx, stop := signalContext(context.Background())
 	defer stop()
 	app := cli.New(cli.BuildInfo{

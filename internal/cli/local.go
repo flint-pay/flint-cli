@@ -17,6 +17,8 @@ import (
 
 func (a *App) runLocal(cmd *Command, opts Options) int {
 	switch cmd.CanonicalName {
+	case "describe":
+		return a.localDescribe(cmd, opts)
 	case "completion":
 		return a.localCompletion(cmd, opts)
 	case "trigger":
@@ -557,10 +559,10 @@ func (a *App) confirmLocal(message string, opts Options) *CLIError {
 }
 
 func (a *App) localSchema(cmd *Command, opts Options) int {
-	a.Registry.ensureAPICommands()
 	var value any
 	switch cmd.CanonicalName {
 	case "schema.commands":
+		a.Registry.ensureAPICommands()
 		commands := commandList(a.Registry)
 		prefix := commandNameFromWords(opts.Positionals)
 		resolution := a.Registry.commandTree().Resolve(opts.Positionals)
@@ -611,7 +613,7 @@ func (a *App) localSchema(cmd *Command, opts Options) int {
 		}
 	default:
 		requested := commandNameFromWords(opts.Positionals)
-		resolution := a.Registry.commandTree().Resolve(opts.Positionals)
+		resolution := a.Registry.resolveWords(opts.Positionals)
 		target := resolution.Command
 		if target == nil {
 			suggestions := commandNameSuggestions(a.Registry, requested, false)

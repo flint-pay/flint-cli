@@ -87,10 +87,10 @@ func snapshotOperations(t *testing.T, raw []byte) []string {
 
 func TestSnapshotProvenance(t *testing.T) {
 	provenance := readProvenance(t)
-	if got := snapshotHash(OpenAPI); got != provenance.SHA256 {
+	if got := snapshotHash(OpenAPI()); got != provenance.SHA256 {
 		t.Fatalf("snapshot SHA-256 = %s, pinned reviewed export = %s; refresh provenance with the export", got, provenance.SHA256)
 	}
-	operations := snapshotOperations(t, OpenAPI)
+	operations := snapshotOperations(t, OpenAPI())
 	if len(operations) != provenance.OperationCount {
 		t.Fatalf("snapshot has %d operations, pinned export has %d", len(operations), provenance.OperationCount)
 	}
@@ -112,10 +112,10 @@ func TestSnapshotMatchesPinnedExport(t *testing.T) {
 	if err != nil {
 		t.Fatal(fmt.Errorf("read pinned reviewed export: %w", err))
 	}
-	if !bytes.Equal(export, OpenAPI) {
+	if !bytes.Equal(export, OpenAPI()) {
 		t.Fatalf("snapshot differs from %s@%s:%s", provenance.SourceRepository, provenance.SourceCommit, provenance.SourcePath)
 	}
-	if !slices.Equal(snapshotOperations(t, export), snapshotOperations(t, OpenAPI)) {
+	if !slices.Equal(snapshotOperations(t, export), snapshotOperations(t, OpenAPI())) {
 		t.Fatal("snapshot operation set differs from the pinned reviewed export")
 	}
 }

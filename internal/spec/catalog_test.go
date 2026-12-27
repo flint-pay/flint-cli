@@ -2,25 +2,28 @@ package spec
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/json"
-	"fmt"
+	"os"
 	"reflect"
 	"testing"
 )
 
-func TestStartupSnapshotParity(t *testing.T) {
-	index := Startup()
-	if index.SHA256 != fmt.Sprintf("%x", sha256.Sum256(OpenAPI)) {
-		t.Fatal("startup snapshot hash is stale; run go generate ./internal/cli")
+func TestCatalogSnapshotParity(t *testing.T) {
+	source, err := os.ReadFile("openapi.json")
+	if err != nil {
+		t.Fatal(err)
 	}
+	if !bytes.Equal(source, OpenAPI()) {
+		t.Fatal("catalog does not recover the exact source snapshot")
+	}
+	index := requireCatalog()
 	var doc struct {
 		Paths      map[string]map[string]map[string]any `json:"paths"`
 		Components struct {
 			Schemas map[string]map[string]any `json:"schemas"`
 		} `json:"components"`
 	}
-	if err := json.Unmarshal(OpenAPI, &doc); err != nil {
+	if err := json.Unmarshal(source, &doc); err != nil {
 		t.Fatal(err)
 	}
 	count := 0
@@ -32,7 +35,7 @@ func TestStartupSnapshotParity(t *testing.T) {
 			}
 			count++
 			var got map[string]any
-			if !index.Operation(id, &got) || !reflect.DeepEqual(got, expected) {
+			if !Operation(id, &got) || !reflect.DeepEqual(got, expected) {
 				t.Fatalf("operation %s range differs from full snapshot", id)
 			}
 		}
@@ -45,15 +48,24 @@ func TestStartupSnapshotParity(t *testing.T) {
 	}
 	for name, expected := range doc.Components.Schemas {
 		var got map[string]any
-		if !index.Schema(name, &got) || !reflect.DeepEqual(got, expected) {
+		if !Schema(name, &got) || !reflect.DeepEqual(got, expected) {
 			t.Fatalf("schema %s range differs from full snapshot", name)
 		}
 	}
-	regenerated, err := GenerateStartup(index.Commands, index.LocalCommands)
+}
+
+func TestMissingCatalogAndWrongBuildPin(t *testing.T) {
+	pin, err := readPin()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(bytes.TrimSpace(startupJSON), regenerated) {
-		t.Fatal("startup metadata is stale; run go generate ./internal/cli")
+	if _, err := openCatalog(nil, pin); err == nil {
+		t.Fatal("missing bytes accepted as a catalog")
+	}
+	if err := CheckCatalog("incompatible-build-hash"); err == nil {
+		t.Fatal("mismatched build hash accepted")
+	}
+	if err := CheckCatalog(pin.SHA256); err != nil {
+		t.Fatal(err)
 	}
 }

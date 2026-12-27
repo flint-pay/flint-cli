@@ -27,13 +27,9 @@ func listenSelectedTypes(opts Options) []string {
 // Stream read resources can have metadata absent from delivered webhook bodies.
 // Keep the properties published for this event, including new envelope fields.
 func projectListenEnvelope(raw json.RawMessage, eventType string) (json.RawMessage, error) {
-	doc, err := loadOpenAPI()
-	if err != nil {
-		return nil, err
-	}
-	schema := doc.Components.Schemas["Webhook_"+strings.ReplaceAll(eventType, ".", "_")+"_merchant"]
-	if schema == nil {
-		schema = doc.Components.Schemas["MerchantWebhookEnvelope"]
+	schema, ok := schemaComponent("Webhook_" + strings.ReplaceAll(eventType, ".", "_") + "_merchant")
+	if !ok {
+		schema, _ = schemaComponent("MerchantWebhookEnvelope")
 	}
 	allowed := map[string]bool{}
 	seen := map[string]bool{}
@@ -41,7 +37,8 @@ func projectListenEnvelope(raw json.RawMessage, eventType string) (json.RawMessa
 	visit = func(node map[string]any) {
 		if ref, ok := node["$ref"].(string); ok && !seen[ref] {
 			seen[ref] = true
-			visit(doc.Components.Schemas[strings.TrimPrefix(ref, "#/components/schemas/")])
+			target, _ := resolveComponentReference(ref)
+			visit(target)
 		}
 		properties, _ := node["properties"].(map[string]any)
 		for name := range properties {

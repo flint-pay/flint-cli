@@ -29,7 +29,7 @@ func Generate() ([]CoverageEntry, error) {
 			OperationID string `json:"operationId"`
 		} `json:"paths"`
 	}
-	if err := json.Unmarshal(apispec.OpenAPI, &doc); err != nil {
+	if err := json.Unmarshal(apispec.OpenAPI(), &doc); err != nil {
 		return nil, err
 	}
 	var policy []CoverageEntry

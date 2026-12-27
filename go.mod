@@ -30,5 +30,6 @@ require (
 	github.com/aws/smithy-go v1.28.7 // indirect
 	github.com/danieljoos/wincred v1.2.2 // indirect
 	github.com/itchyny/timefmt-go v0.1.6 // indirect
+	github.com/klauspost/compress v1.18.7
 	golang.org/x/sys v0.42.0 // indirect
 )

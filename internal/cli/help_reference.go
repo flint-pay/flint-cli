@@ -56,10 +56,7 @@ func requiredBodyFields(cmd *Command) []string {
 }
 
 func eventHelpIndex() ([]map[string]any, error) {
-	doc, err := loadOpenAPI()
-	if err != nil {
-		return nil, err
-	}
+	doc := loadOperationMetadata()
 	names := make([]string, 0, len(doc.Webhooks))
 	for name := range doc.Webhooks {
 		names = append(names, name)

@@ -3,14 +3,16 @@ package cli
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 
 	apispec "github.com/flint-pay/flint-cli/internal/spec"
 )
 
-//go:generate go run ../../cmd/flint-index
+//go:generate go run -tags flint_cataloggen ../../cmd/flint-catalog ../spec/openapi.json ../spec/data/catalog.bin
 
 // Command's public JSON deliberately omits renderer and discovery controls.
 // Preserve those and generated argument markers in the private build artifact.
@@ -21,47 +23,123 @@ type startupCommand struct {
 	Generated []bool `json:"generated_arguments_internal,omitempty"`
 }
 
-func GenerateStartupIndex(path string) error {
+// GenerateCatalog runs in the standalone generator process. Seed the full
+// snapshot reader before building commands, so regeneration never reads a
+// previous catalog.
+func GenerateCatalog(source, path string) error {
+	snapshot, err := os.ReadFile(source)
+	if err != nil {
+		return err
+	}
+	loadSnapshot(snapshot)
+	if openAPIErr != nil {
+		return openAPIErr
+	}
+	raw, err := packRegistry(snapshot)
+	if err != nil {
+		return err
+	}
+	file, err := os.CreateTemp(filepath.Dir(path), ".catalog-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	if _, err = file.Write(raw); err == nil {
+		err = file.Chmod(0644)
+	}
+	closeErr := file.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(file.Name(), path)
+}
+
+func packRegistry(snapshot []byte) ([]byte, error) {
 	registry := newRegistryFromSnapshot(true)
-	commands := make([]startupCommand, 0, len(registry.Commands))
+	sections := map[string][]startupCommand{}
+	groups := map[string][]string{}
+	operationCommands := map[string]string{}
 	for _, cmd := range registry.Commands {
+		if cmd.OperationID != "" && operationCommands[cmd.OperationID] == "" {
+			operationCommands[cmd.OperationID] = cmd.Name
+		}
+		section := "commands/local"
+		if !cmd.Local {
+			section = "commands/api/" + cmd.Path[1]
+		}
+		for _, path := range append([][]string{cmd.Path}, cmd.AliasPaths...) {
+			top := path[1]
+			if !slices.Contains(groups[top], section) {
+				groups[top] = append(groups[top], section)
+			}
+		}
 		flags := make([]bool, len(cmd.Arguments))
 		for i, arg := range cmd.Arguments {
 			flags[i] = arg.bodyGenerated
 		}
-		commands = append(commands, startupCommand{cmd, cmd.Render, cmd.MCPHidden, flags})
+		sections[section] = append(sections[section], startupCommand{cmd, cmd.Render, cmd.MCPHidden, flags})
 	}
-	raw, err := json.Marshal(commands)
-	if err != nil {
-		return err
-	}
-	var locals []startupCommand
-	for _, cmd := range commands {
-		if cmd.Local {
-			locals = append(locals, cmd)
+	encoded := make(map[string][]byte, len(sections))
+	for name, commands := range sections {
+		raw, err := json.Marshal(commands)
+		if err != nil {
+			return nil, err
 		}
+		encoded[name] = raw
 	}
-	localRaw, err := json.Marshal(locals)
-	if err != nil {
-		return err
-	}
-	raw, err = apispec.GenerateStartup(raw, localRaw)
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(path, append(raw, '\n'), 0644)
+	return apispec.BuildCatalog(snapshot, encoded, groups, operationCommands)
 }
 
 func newRegistry(includeAPI bool) *Registry { return indexedRegistry(includeAPI) }
 
-// The parsed catalogs are immutable. Every registry receives an isolated copy,
-// so App/test mutations never reach another caller or the cached catalog.
+// Catalogs are immutable. Both partial resolution and full registry loading
+// clone their commands before handing them to a caller.
+var commandSections sync.Map
+
+func catalogCommands(section string) []*Command {
+	load, _ := commandSections.LoadOrStore(section, sync.OnceValue(func() []*Command {
+		return decodeStartupCommands(apispec.Section(section))
+	}))
+	return load.(func() []*Command)()
+}
+
+func startupLocalCommands() []*Command { return catalogCommands("commands/local") }
+
 var startupCommands = sync.OnceValue(func() []*Command {
-	return decodeStartupCommands(apispec.Startup().Commands)
+	names := apispec.CommandSections()
+	var commands []*Command
+	for _, name := range names {
+		commands = append(commands, catalogCommands(name)...)
+	}
+	sort.Slice(commands, func(i, j int) bool { return commands[i].Name < commands[j].Name })
+	return commands
 })
-var startupLocalCommands = sync.OnceValue(func() []*Command {
-	return decodeStartupCommands(apispec.Startup().LocalCommands)
-})
+
+// Resolve a command from the shards covering its first word, including aliases.
+// Groups and suggestions still go through the complete command tree.
+func resolveCatalogCommand(words []string) CommandResolution {
+	normalized := commandWords(words)
+	if len(normalized) == 0 {
+		return CommandResolution{}
+	}
+	var commands []*Command
+	for _, section := range apispec.CommandGroups(normalized[0]) {
+		commands = append(commands, catalogCommands(section)...)
+	}
+	sort.Slice(commands, func(i, j int) bool { return commands[i].Name < commands[j].Name })
+	tree := CommandTree{byWords: make(map[string]*Command, len(commands))}
+	for _, cmd := range commands {
+		tree.indexWords(cmd)
+	}
+	result := tree.resolveCommand(words)
+	if result.Command != nil {
+		result.Command = cloneStartupCommand(result.Command)
+	}
+	return result
+}
 
 func decodeStartupCommands(raw json.RawMessage) []*Command {
 	var stored []startupCommand
@@ -129,9 +207,11 @@ func cloneStartupCommand(source *Command) *Command {
 	return &clone
 }
 
+var catalogMetadata = sync.OnceValue(func() []byte { return apispec.Section("metadata") })
+
 var metadataDocument = sync.OnceValue(func() openAPIDocument {
 	var doc openAPIDocument
-	if err := json.Unmarshal(apispec.Startup().Metadata, &doc); err != nil {
+	if err := json.Unmarshal(catalogMetadata(), &doc); err != nil {
 		panic(err)
 	}
 	return doc
@@ -174,7 +254,7 @@ func schemaComponent(name string) (map[string]any, bool) {
 		return node.(map[string]any), true
 	}
 	var node map[string]any
-	if !apispec.Startup().Schema(name, &node) {
+	if !apispec.Schema(name, &node) {
 		return nil, false
 	}
 	actual, _ := schemaComponents.LoadOrStore(name, node)
@@ -191,22 +271,25 @@ func resolveComponentReference(ref string) (map[string]any, bool) {
 
 // Load only the definitions reachable from this command, including discriminator
 // mapping targets. Full event/catalog inspection still uses loadOpenAPI.
-func commandOpenAPI(cmd *Command) openAPIDocument {
+func commandOpenAPI(cmd *Command, input bool) openAPIDocument {
 	doc := openAPIDocument{}
 	doc.Components.Schemas = map[string]map[string]any{}
 	op, _ := openAPIOperationByID(cmd.OperationID)
 	wanted := map[string]bool{}
-	if cmd.InputSchema != "" {
-		wanted[cmd.InputSchema] = true
-	}
-	if cmd.OutputSchema != "" {
-		wanted[cmd.OutputSchema] = true
-	}
-	_, body := requestContentSchema(op.RequestBody)
-	collectComponentRefs(body, wanted)
-	collectComponentRefs(responseSchema(op.Responses), wanted)
-	for _, parameter := range op.Parameters {
-		collectComponentRefs(parameter["schema"], wanted)
+	if input {
+		if cmd.InputSchema != "" {
+			wanted[cmd.InputSchema] = true
+		}
+		_, body := requestContentSchema(op.RequestBody)
+		collectComponentRefs(body, wanted)
+		for _, parameter := range op.Parameters {
+			collectComponentRefs(parameter["schema"], wanted)
+		}
+	} else {
+		if cmd.OutputSchema != "" {
+			wanted[cmd.OutputSchema] = true
+		}
+		collectComponentRefs(responseSchema(op.Responses), wanted)
 	}
 	for len(wanted) > 0 {
 		var name string

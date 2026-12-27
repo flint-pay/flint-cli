@@ -974,6 +974,12 @@
     "audience": "keyless"
   },
   {
+    "name": "describe",
+    "kind": "cli",
+    "section": "developer_tools",
+    "audience": "local"
+  },
+  {
     "name": "devices.create",
     "operation_id": "createDevice",
     "kind": "collection",
