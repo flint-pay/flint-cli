@@ -176,7 +176,7 @@ case "$1" in
 esac
 `, { mode: 0o755 });
   for (const [tags, error] of [
-    ['[[{"name":"cli/v2.2.0"}]]', /Leave this release .* unfinished/],
+    ['[[{"name":"cli/v2.2.0"},{"name":"cli/v2.1.0"}]]', /Leave this release .* unfinished/],
     ["unreadable", /Cannot read GitHub release tags/],
     ['[[{"name":"cli/v2.1.0"}]]', null],
     ['[[{"name":"cli/v2.1.0"}]]', null],

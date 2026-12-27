@@ -47,10 +47,12 @@ export function requireLatestReleaseTag(tag, run = spawnSync) {
     throw new Error("Cannot read GitHub release tags", { cause: error });
   }
   assert.ok(Array.isArray(pages) && pages.length && pages.every(Array.isArray), "Cannot read GitHub release tags");
+  const entries = pages.flat();
+  assert.ok(entries.some(entry => entry?.name === tag), "Cannot read GitHub release tags");
 
   let newest = requested;
   let newerTag;
-  for (const entry of pages.flat()) {
+  for (const entry of entries) {
     assert.equal(typeof entry?.name, "string", "Cannot read GitHub release tag name");
     if (!entry.name.startsWith("cli/v")) continue;
     let current;

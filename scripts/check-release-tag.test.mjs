@@ -27,13 +27,19 @@ test("release tags follow SemVer and stable and prerelease precedence", () => {
     assert.throws(() => requireLatestReleaseTag(`cli/v${older}`, tags), /Leave this release .* unfinished/);
     requireLatestReleaseTag(`cli/v${newer}`, tags);
   }
-  requireLatestReleaseTag("cli/v3.0.0-beta.1", publicTags(["cli/v2.0.0", "cli/v0.24.1-beta.1"]));
-  requireLatestReleaseTag("cli/v2.0.1", publicTags(["cli/v3.0.0-beta.1"]));
+  requireLatestReleaseTag("cli/v3.0.0-beta.1", publicTags(["cli/v3.0.0-beta.1", "cli/v2.0.0", "cli/v0.24.1-beta.1"]));
+  requireLatestReleaseTag("cli/v2.0.1", publicTags(["cli/v3.0.0-beta.1", "cli/v2.0.1"]));
+});
+
+test("the guard rejects an empty tag list or one containing only older tags", () => {
+  for (const tags of [publicTags([]), publicTags(["cli/v2.0.0", "cli/v1.9.0"])]) {
+    assert.throws(() => requireLatestReleaseTag("cli/v2.1.0", tags), /Cannot read GitHub release tags/);
+  }
 });
 
 test("the guard logs invalid release tags and fails closed on unreadable results", t => {
   const warn = t.mock.method(console, "warn", () => {});
-  requireLatestReleaseTag("cli/v2.1.0", publicTags(["cli/v02.2.0", "cli/v3.0.0-beta.01", "other/v99.0.0"]));
+  requireLatestReleaseTag("cli/v2.1.0", publicTags(["cli/v2.1.0", "cli/v02.2.0", "cli/v3.0.0-beta.01", "other/v99.0.0"]));
   assert.deepEqual(warn.mock.calls.map(call => call.arguments[0]), [
     'Ignoring invalid release tag "cli/v02.2.0"', 'Ignoring invalid release tag "cli/v3.0.0-beta.01"',
   ]);
