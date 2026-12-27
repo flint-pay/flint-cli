@@ -38,7 +38,10 @@ try {
   assert.equal(createHash("sha256").update(readFileSync(join(dist, archive))).digest("hex"), expected);
   const extracted = join(temp, "archive");
   mkdirSync(extracted);
-  run("tar", ["-xf", join(dist, archive), "-C", extracted]);
+  // Windows' built-in bsdtar reads ZIPs. A relative archive path avoids
+  // drive letters being mistaken for remote archive syntax by GNU tar.
+  const tar = os === "windows" ? join(process.env.SystemRoot, "System32", "tar.exe") : "tar";
+  run(tar, ["-xf", archive, "-C", extracted], { cwd: dist });
   checkVersion(join(extracted, binary));
 
   // Install real tarballs in a clean consumer, without registry access or scripts.

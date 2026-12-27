@@ -34,7 +34,8 @@ if (command === "release" && verb === "create") {
   save();
   if (state.interruptFirst && release.assets.length === 1) process.exit(1);
 } else if (verb === "--paginate") {
-  console.log(JSON.stringify([release ? [release] : []]));
+  if (state.unreadable) process.exit(5);
+  console.log(JSON.stringify([[...(release ? [release] : []), ...(state.other ?? [])]]));
 } else if (verb === "--allow-escape-sequences") {
   process.stdout.write(release.assets.find(a => a.id === Number(args.at(-1).split("/").at(-1))).bytes);
 } else if (verb === "--method") {
@@ -59,6 +60,15 @@ if (command === "release" && verb === "create") {
   assert.notEqual(run().status, 0);
   assert.equal(readState().release.draft, true);
   assert.equal(readState().release.assets.length, 1);
+  const interrupted = readState();
+  const newer = { tag_name: "cli/v0.0.1", draft: false };
+  writeFileSync(state, JSON.stringify({ ...interrupted, other: [newer] }));
+  assert.match(run().stderr, /Leave the older release/);
+  assert.deepEqual(readState().release, interrupted.release);
+  writeFileSync(state, JSON.stringify({ ...interrupted, unreadable: true }));
+  assert.notEqual(run().status, 0);
+  assert.deepEqual(readState().release, interrupted.release);
+  writeFileSync(state, JSON.stringify({ ...interrupted, other: [{ ...newer, draft: true }] }));
   for (let attempt = 0; attempt < 2; attempt++) {
     const result = run();
     assert.equal(result.status, 0, result.stderr);

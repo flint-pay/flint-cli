@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 
 const workflow = readFileSync(new URL("../.github/workflows/cli-release.yml", import.meta.url), "utf8");
@@ -84,4 +86,55 @@ test("install checks and publishers use the same immutable release artifact", ()
   assert.match(jobs.get("homebrew"), /release-manifest\.mjs verify dist homebrew/);
   assert.match(jobs.get("homebrew"), /is_prerelease == 'false'/);
   assert.match(jobs.get("verify-published"), /needs\.docker\.result == 'success'/);
+});
+
+test("the release sandbox step retries only a stream connection failure", t => {
+  const step = jobs.get("sandbox-listener-e2e").split("      - name: Exercise listener forwarding and signature verification")[1];
+  assert.match(step, /^        shell: bash$/m);
+  const run = step.match(/^        run: \|\n((?:^ {10}.*\n)+)/m)[1].replace(/^ {10}/gm, "");
+  const dir = mkdtempSync(join(tmpdir(), "flint-sandbox-retry-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, "scripts"));
+  writeFileSync(join(dir, "scripts", "release-manifest.mjs"), "");
+  for (const command of ["tar", "npm"]) {
+    writeFileSync(join(dir, command), "#!/bin/bash\nexit 0\n", { mode: 0o755 });
+  }
+  writeFileSync(join(dir, "scripts", "test-sandbox-listener.sh"), `
+count="$(cat calls 2>/dev/null || echo 0)"
+echo "$((count + 1))" > calls
+if [[ "$count" == 0 ]]; then result="$FIRST"; else result="$SECOND"; fi
+if [[ "$result" == success ]]; then exit 0; fi
+printf '{"code":"%s"}\n' "$result" >&2
+exit 1
+`);
+  for (const [first, second, status, calls] of [
+    ["success", "OTHER", 0, 1],
+    ["OTHER", "success", 1, 1],
+    ["STREAM_NOT_CONNECTED", "success", 0, 2],
+    ["STREAM_NOT_CONNECTED", "STREAM_NOT_CONNECTED", 1, 2],
+  ]) {
+    writeFileSync(join(dir, "calls"), "0");
+    const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", run], {
+      encoding: "utf8", cwd: dir, env: {
+        ...process.env, PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: dir,
+        FLINT_API_KEY: "flint_test_fixture", FIRST: first, SECOND: second,
+      },
+    });
+    assert.equal(result.status, status, result.stderr);
+    assert.equal(Number(readFileSync(join(dir, "calls"), "utf8")), calls);
+  }
+});
+
+test("snapshot and release prepare packages on Linux before the OS install matrix", () => {
+  const ci = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
+  const install = readFileSync(new URL("../.github/workflows/install-checks.yml", import.meta.url), "utf8");
+  for (const source of [ci, jobs.get("release")]) {
+    assert.match(source, /runs-on: ubuntu-latest/);
+    assert.match(source, /bash scripts\/prepare-release-packages\.sh/);
+    assert.match(source, /dist\/npm-packages\/\*\.tgz/);
+    assert.match(source, /dist\/flint\.rb/);
+  }
+  assert.match(install, /os: \[ubuntu-latest, macos-latest, windows-latest\]/);
+  assert.match(install, /run: node scripts\/test-install\.mjs/);
+  assert.doesNotMatch(install, /prepare-release-packages|run: npm pack|package-npm/);
 });

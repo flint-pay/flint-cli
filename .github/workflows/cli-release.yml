@@ -72,6 +72,7 @@ jobs:
           FLINT_API_KEY: ${{ secrets.FLINT_TEST_API_KEY }}
           FLINT_NO_INPUT: "1"
           FLINT_BASE_URL: https://api.staging.withflintpay.com
+        shell: bash
         run: |
           test -n "$FLINT_API_KEY"
           node scripts/release-manifest.mjs verify dist archives "$MANIFEST_SHA256" "$GITHUB_REF_NAME" "$GITHUB_SHA"
@@ -106,6 +107,7 @@ jobs:
           cache-dependency-path: go.sum
       - name: Compute API schema hash
         id: metadata
+        shell: bash
         run: |
           cli_version="$(node scripts/release-version.mjs "$GITHUB_REF_NAME")"
           build_date="$(git show -s --format=%cI "$GITHUB_SHA")"
@@ -137,11 +139,7 @@ jobs:
       - name: Prepare npm tarballs and Homebrew formula
         run: |
           npm install --global npm@12.0.1
-          (cd dist && sha256sum --check --strict checksums.txt)
-          export FLINT_CLI_VERSION="$CLI_VERSION"
-          node scripts/package-npm.mjs
-          node scripts/pack-npm.mjs
-          node scripts/render-homebrew-formula.mjs "$CLI_VERSION" "$GITHUB_REF_NAME" dist/checksums.txt > dist/flint.rb
+          FLINT_CLI_VERSION="$CLI_VERSION" bash scripts/prepare-release-packages.sh "$GITHUB_REF_NAME"
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - name: Stage the tested archive binaries for the container
         run: |
@@ -162,11 +160,13 @@ jobs:
           provenance: mode=max
           sbom: true
       - name: Record the exported OCI manifest digest
+        shell: bash
         run: |
           sudo apt-get update
           sudo apt-get install --yes skopeo
           skopeo inspect --raw oci-archive:dist/container.oci.tar > "$RUNNER_TEMP/container-manifest.json"
-          printf 'sha256:%s\n' "$(sha256sum "$RUNNER_TEMP/container-manifest.json" | awk '{print $1}')" > dist/container-digest.txt
+          digest="$(sha256sum "$RUNNER_TEMP/container-manifest.json" | awk '{print $1}')"
+          printf 'sha256:%s\n' "$digest" > dist/container-digest.txt
       - name: Record release identity and file digests for approval
         id: manifest
         run: node scripts/release-manifest.mjs create dist "$GITHUB_REF_NAME" "$GITHUB_SHA" "$BUILD_DATE" "$FLINT_SCHEMA_HASH"
@@ -256,8 +256,8 @@ jobs:
           tap_dir="$(mktemp -d)"
           gh auth setup-git
           gh repo clone flint-pay/homebrew-tap "$tap_dir"
-          mkdir -p "$tap_dir/Formula"
           bash scripts/check-homebrew-update.sh "$tap_dir" dist/flint.rb
+          mkdir -p "$tap_dir/Formula"
           cp dist/flint.rb "$tap_dir/Formula/flint.rb"
           git -C "$tap_dir" config user.name github-actions[bot]
           git -C "$tap_dir" config user.email 41898282+github-actions[bot]@users.noreply.github.com
@@ -370,6 +370,7 @@ jobs:
             jq -e --arg version "$CLI_VERSION" '.data.cli_version == $version'
       - name: Install from the public Homebrew tap
         if: runner.os == 'macOS' && needs.release.outputs.is_prerelease == 'false'
+        shell: bash
         run: |
           brew install flint-pay/tap/flint
           brew test flint-pay/tap/flint

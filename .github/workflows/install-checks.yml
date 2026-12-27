@@ -45,14 +45,6 @@ jobs:
           for group in archives npm homebrew mcp; do
             node scripts/release-manifest.mjs verify dist "$group" "$MANIFEST_SHA256" "$GITHUB_REF_NAME" "$GITHUB_SHA"
           done
-      - name: Prepare snapshot npm tarballs and Homebrew formula
-        if: inputs.artifact-id == ''
-        shell: bash
-        run: |
-          npm install --global npm@12.0.1
-          node scripts/package-npm.mjs
-          node scripts/pack-npm.mjs
-          node scripts/render-homebrew-formula.mjs "$FLINT_CLI_VERSION" "cli/v$FLINT_CLI_VERSION" dist/checksums.txt > dist/flint.rb
       - name: Install archives and npm packages in clean directories
         run: node scripts/test-install.mjs
       - name: Install and test the Homebrew formula

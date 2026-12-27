@@ -11,7 +11,12 @@ version() {
 }
 old="$(version "$current")"
 new="$(version "$candidate")"
-if [[ -z "$old" || -z "$new" || "$old" == "$new" || "$(printf '%s\n' "$old" "$new" | sort -V | tail -1)" != "$new" ]]; then
-  echo "Refusing to replace the existing Homebrew formula (current: $old, requested: $new)." >&2
+if [[ -z "$old" || -z "$new" ]]; then
+  echo "Cannot read the Homebrew formula version." >&2
+  exit 1
+fi
+printf '["%s"]\n' "$old" | node "$(dirname "$0")/check-release-channel.mjs" "$new" Homebrew
+if [[ "$old" == "$new" ]]; then
+  echo "Refusing to replace different Homebrew bytes at version $old." >&2
   exit 1
 fi

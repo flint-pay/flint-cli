@@ -21,15 +21,16 @@ Rerun **failed jobs** in the original run. Keep its build artifact. npm and GHCR
 verify versions that already exist. GitHub resumes its draft by uploading only
 missing assets, verifies all bytes, then publishes. Homebrew checks the formula
 before updating the tap. An existing version with different bytes requires
-investigation and a new version. Never move a release tag or replace its assets.
+investigation and a new version. Leave an older release unfinished once a newer
+version is public in the same channel.
 If npm is slow to propagate, rerun readiness after it becomes visible. If the
 original artifact has expired after partial publication, use a new version.
 
 ## Repository setup
 
-Protect `main` with required checks and protect `cli/v*` tags from updates and
-deletion. Keep the `npm` environment restricted to release tags with required
-reviewers. Each of the six `@flintpay/cli*` packages trusts GitHub Actions direct
+`cli/v*` tags cannot be moved or deleted by anyone. The `main` branch cannot
+be force-pushed or deleted. Keep the `npm` environment restricted to release tags
+with required reviewers. Each of the six `@flintpay/cli*` packages trusts GitHub Actions direct
 publishing from `flint-pay/flint-cli`, workflow `cli-release.yml`, environment
 `npm`. Keep GHCR public with Actions write access, and give
 `HOMEBREW_TAP_TOKEN` write access to the public tap.
