@@ -21,8 +21,8 @@ Rerun **failed jobs** in the original run. Keep its build artifact. npm and GHCR
 verify versions that already exist. GitHub resumes its draft by uploading only
 missing assets, verifies all bytes, then publishes. Homebrew checks the formula
 before updating the tap. An existing version with different bytes requires
-investigation and a new version. Leave an older release unfinished once a newer
-version is public in the same channel.
+investigation and a new version.
+Leave the release unfinished if a newer tag exists, even before publication. For a stable release, only newer stable tags count.
 If npm is slow to propagate, rerun readiness after it becomes visible. If the
 original artifact has expired after partial publication, use a new version.
 

@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { containerImage, verifyFiles } from "./release-manifest.mjs";
-import { requireCurrentChannel } from "./check-release-channel.mjs";
+import { requireLatestReleaseTag } from "./check-release-tag.mjs";
 import { releaseVersion } from "./release-version.mjs";
 
 // Only explicit registry not-found responses establish absence. Authentication,
@@ -27,14 +27,7 @@ export async function publishContainer({ directory, reviewHash, tag, commit, aut
   const execute = args => run("skopeo", args, { encoding: null });
   const inspect = reference => execute(["inspect", "--raw", "--authfile", authfile, reference]);
   const copy = (source, destination) => {
-    const tags = execute(["list-tags", "--authfile", authfile, `docker://${containerImage}`]);
-    if (tags.error) throw tags.error;
-    assert.equal(tags.status, 0, "Cannot list public GHCR versions");
-    const { Tags } = JSON.parse(tags.stdout.toString());
-    assert.ok(Array.isArray(Tags) && Tags.every(tag => typeof tag === "string"), "Cannot read public GHCR versions");
-    const versions = Tags.filter(tag => /^v\d/.test(tag)).map(tag => tag.slice(1));
-    assert.ok(versions.length || !Tags.includes("latest"), "Cannot establish the public GHCR latest version");
-    requireCurrentChannel(version, versions, "GHCR");
+    requireLatestReleaseTag(tag, run);
     const result = execute(["copy", "--all", "--preserve-digests", "--authfile", authfile, source, destination]);
     if (result.error) throw result.error;
     assert.equal(result.status, 0, result.error?.message ?? result.stderr?.toString());

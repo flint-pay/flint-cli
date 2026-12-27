@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { verifyFiles } from "./release-manifest.mjs";
-import { requireCurrentChannel } from "./check-release-channel.mjs";
+import { requireLatestReleaseTag } from "./check-release-tag.mjs";
 import { releaseVersion } from "./release-version.mjs";
 
 const registryOptions = ["--prefer-online", "--fetch-retries=0", "--fetch-timeout=15000"];
@@ -29,18 +29,6 @@ export async function publishNpm({ directory, reviewHash, tag, commit }, run = s
   const reviewed = await verifyFiles(directory, "all", await readFile(join(directory, "release.json")), reviewHash, tag, commit);
   const version = releaseVersion(tag);
   const channel = version.includes("-") ? "next" : "latest";
-  const checkChannel = name => {
-    const result = run("npm", ["view", name, "dist-tags", "versions", "--json", ...registryOptions], { encoding: "utf8" });
-    if (result.error) throw result.error;
-    assert.equal(result.status, 0, `Cannot read public versions for ${name}`);
-    const data = JSON.parse(result.stdout);
-    const metadata = Array.isArray(data) && data.length === 1 ? data[0] : data;
-    const pointer = metadata?.["dist-tags"]?.[channel];
-    assert.ok(Array.isArray(metadata?.versions) && typeof pointer === "string" && metadata.versions.includes(pointer),
-      `Cannot read ${channel} for ${name}`);
-    requireCurrentChannel(version, metadata.versions, `${name} ${channel}`);
-  };
-  checkChannel("@flintpay/cli");
   const check = ({ name, integrity }) => {
     const actual = publishedIntegrity(run, name, version);
     if (actual === null) return false;
@@ -50,7 +38,7 @@ export async function publishNpm({ directory, reviewHash, tag, commit }, run = s
   // Check every package before the first write. Platforms precede the wrapper.
   const missing = reviewed.npm.filter(artifact => !check(artifact));
   for (const artifact of missing) {
-    checkChannel(artifact.name);
+    requireLatestReleaseTag(tag, run);
     const result = run("npm", ["publish", join(directory, artifact.filename), "--ignore-scripts", "--access", "public", "--provenance", ...registryOptions, "--tag", channel], { stdio: "inherit" });
     if (result.error) throw result.error;
     if (result.status === 0) continue;

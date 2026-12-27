@@ -102,10 +102,9 @@ test("container registry failures establish absence only with explicit not-found
   assert.throws(() => registryDigest({ status: 0, stdout: Buffer.from("invalid") }));
 });
 
-const containerTags = (...tags) => ({ status: 0, stdout: Buffer.from(JSON.stringify({ Tags: tags })) });
-const npmChannel = (channel, ...versions) => ({
-  status: 0, stdout: JSON.stringify([{ "dist-tags": { [channel]: versions.at(-1) }, versions }]),
-});
+process.env.GITHUB_REPOSITORY = "example/example";
+const gitTags = (...tags) => ({ status: 0, stdout: JSON.stringify([tags.map(name => ({ name }))]) });
+const missingNpm = { status: 1, stdout: '{"error":{"code":"E404"}}' };
 
 test("container retries verify existing version digests without overwriting versions", async t => {
   const f = await fixture(t);
@@ -113,9 +112,9 @@ test("container retries verify existing version digests without overwriting vers
     const copies = [];
     let inspected = false;
     const run = (command, args) => {
+      if (command === "gh") return gitTags(f.tag);
       assert.equal(command, "skopeo");
       const reference = args.at(-1);
-      if (args[0] === "list-tags") return containerTags("v0.0.0");
       if (args[0] === "copy") {
         copies.push(args);
         return { status: 0 };
@@ -146,7 +145,7 @@ test("container publication verifies its exported and final digest and preserves
   const copies = [];
   let updatedLatest = false;
   await publishContainer(f, (command, args) => {
-    if (args[0] === "list-tags") return containerTags("v0.0.0");
+    if (command === "gh") return gitTags(f.tag);
     if (args[0] === "copy") {
       copies.push(args);
       updatedLatest = true;
@@ -161,7 +160,7 @@ test("container publication verifies its exported and final digest and preserves
   await assert.rejects(publishContainer(f, () => ({ status: 0, stdout: Buffer.from('{"wrong":true}') })), /Prepared OCI manifest/);
   let versionChecks = 0;
   await assert.rejects(publishContainer(f, (command, args) => {
-    if (args[0] === "list-tags") return containerTags("v0.0.0");
+    if (command === "gh") return gitTags(f.tag);
     if (args[0] === "copy") return { status: 0 };
     if (args.at(-1).startsWith("oci-archive:")) return { status: 0, stdout: raw };
     if (++versionChecks === 1) return { status: 1, stderr: Buffer.from("manifest unknown") };
@@ -172,29 +171,33 @@ test("container publication verifies its exported and final digest and preserves
 test("npm publishes frozen tarballs in platform-before-wrapper order and verifies retries", async t => {
   for (const tag of ["cli/v0.0.0-test.1", "cli/v0.0.0"]) {
     const f = await fixture(t, tag), publications = [];
-    const channel = tag.includes("-") ? "next" : "latest";
-    const current = npmChannel(channel, tag.slice("cli/v".length));
+    let tagChecks = 0;
     await publishNpm(f, (command, args) => {
-      if (args[2] === "dist-tags") return current;
+      if (command === "gh") {
+        tagChecks++;
+        return gitTags(tag, "cli/v0.0.0-test.0");
+      }
       assert.equal(command, "npm");
-      if (args[0] === "view") return { status: 1, stdout: '{"error":{"code":"E404"}}' };
+      if (args[0] === "view") {
+        assert.equal(args[2], "dist.integrity");
+        return missingNpm;
+      }
+      assert.equal(tagChecks, publications.length + 1, "Check live tags before every npm write");
       publications.push(args);
       return { status: 0 };
     });
     assert.deepEqual(publications.map(args => args[1]), f.manifest.npm.map(item => join(f.directory, item.filename)));
     assert.ok(publications.every(args => args.at(-1) === (tag.includes("-") ? "next" : "latest")));
     await publishNpm(f, (command, args) => {
-      if (args[2] === "dist-tags") return current;
       assert.equal(args[0], "view", "Retries must not write existing npm versions");
       return { status: 0, stdout: JSON.stringify(f.manifest.npm.find(item => args[1].startsWith(`${item.name}@`)).integrity) };
     });
     await publishNpm(f, (command, args) => {
-      if (args[2] === "dist-tags") return current;
       assert.equal(args[0], "view", "npm 12 array output must also verify existing versions");
       return { status: 0, stdout: JSON.stringify([f.manifest.npm.find(item => args[1].startsWith(`${item.name}@`)).integrity]) };
     });
     for (const result of [{ status: 0, stdout: '"sha512-wrong"' }, { status: 0, stdout: '["sha512-wrong"]' }, { status: 0, stdout: '["sha512-a","sha512-b"]' }, { status: 1, stdout: '{"error":{"code":"E401"}}' }, { status: 1, stdout: "network error" }]) {
-      await assert.rejects(publishNpm(f, (command, args) => args[2] === "dist-tags" ? current : result));
+      await assert.rejects(publishNpm(f, () => result));
     }
   }
 });
@@ -221,7 +224,7 @@ test("an ambiguous npm failure is reconciled by readback without another write",
       assert.equal(args[1], join(f.directory, wrapper.filename));
       return { status: 1 };
     }
-    if (args[2] === "dist-tags") return npmChannel("next", "0.0.0-test.1");
+    if (command === "gh") return gitTags(f.tag);
     const item = f.manifest.npm.find(({ name }) => args[1].startsWith(`${name}@`));
     if (item === wrapper && ++wrapperReads <= 2) return { status: 1, stdout: '{"error":{"code":"E404"}}' };
     return { status: 0, stdout: JSON.stringify([item.integrity]) };
@@ -230,40 +233,55 @@ test("an ambiguous npm failure is reconciled by readback without another write",
   assert.equal(writes, 1);
 });
 
-test("npm stops an older release or an unreadable channel before writing any tarball", async t => {
-  const f = await fixture(t, "cli/v1.0.0-beta.2");
-  for (const [metadata, error] of [
-    [npmChannel("next", "1.0.0-beta.10", "1.0.0-beta.1"), /Leave the older release/],
-    [{ status: 1 }, /Cannot read public versions/],
-    [npmChannel("latest", "1.0.0"), /Cannot read next/],
+test("npm refuses an older tag or unreadable tags even for an unpublished package", async t => {
+  const f = await fixture(t, "cli/v2.1.0");
+  for (const [tags, error] of [
+    [gitTags(f.tag, "cli/v2.2.0"), /Leave this release .* unfinished/],
+    [{ status: 1 }, /Cannot read GitHub release tags/],
   ]) {
-    await assert.rejects(publishNpm(f, (_, args) => {
-      assert.deepEqual(args.slice(0, 3), ["view", "@flintpay/cli", "dist-tags"]);
-      return metadata;
+    await assert.rejects(publishNpm(f, (command, args) => {
+      if (command === "gh") return tags;
+      assert.deepEqual([args[0], args[2]], ["view", "dist.integrity"]);
+      return missingNpm;
     }), error);
   }
-  let checkedPlatform = false;
-  await assert.rejects(publishNpm(f, (_, args) => {
-    assert.equal(args[0], "view");
-    if (args[2] === "dist.integrity") return { status: 1, stdout: '{"error":{"code":"E404"}}' };
-    if (args[1] === "@flintpay/cli") return npmChannel("next", "1.0.0-beta.2");
-    checkedPlatform = true;
-    return npmChannel("next", "1.0.0-beta.10");
-  }), /Leave the older release/);
-  assert.equal(checkedPlatform, true);
 });
 
-test("GHCR does not move latest when a newer stable image is public or tags are unreadable", async t => {
-  const f = await fixture(t, "cli/v1.0.0");
+test("GHCR refuses version and latest writes on an older tag or unreadable tags", async t => {
+  const f = await fixture(t, "cli/v2.1.0");
   for (const [tags, error] of [
-    [containerTags("v1.0.0", "v1.1.0", "latest"), /Leave the older release/],
-    [{ status: 1 }, /Cannot list public GHCR versions/],
+    [gitTags(f.tag, "cli/v2.2.0"), /Leave this release .* unfinished/],
+    [{ status: 1 }, /Cannot read GitHub release tags/],
   ]) {
-    await assert.rejects(publishContainer(f, (_, args) => {
-      assert.notEqual(args[0], "copy");
-      if (args[0] === "list-tags") return tags;
-      if (args.at(-1).endsWith(":latest")) return { status: 0, stdout: Buffer.from('{"newer":true}') };
-      return { status: 0, stdout: raw };
-    }), error);
+    for (const existing of [true, false]) {
+      await assert.rejects(publishContainer(f, (command, args) => {
+        if (command === "gh") return tags;
+        assert.equal(args[0], "inspect");
+        if (args.at(-1).startsWith("oci-archive:") || (existing && args.at(-1).endsWith(":v2.1.0"))) {
+          return { status: 0, stdout: raw };
+        }
+        return { status: 1, stderr: "manifest unknown" };
+      }), error);
+    }
   }
+});
+
+test("GHCR rereads tags between the version write and the latest write", async t => {
+  const f = await fixture(t, "cli/v2.1.0");
+  let copied = false;
+  await assert.rejects(publishContainer(f, (command, args) => {
+    if (command === "gh") return copied ? gitTags(f.tag, "cli/v2.2.0") : gitTags(f.tag);
+    const destination = args.at(-1);
+    if (args[0] === "copy") {
+      assert.match(destination, /:v2\.1\.0$/);
+      assert.equal(copied, false);
+      copied = true;
+      return { status: 0 };
+    }
+    if (destination.startsWith("oci-archive:") || (copied && destination.endsWith(":v2.1.0"))) {
+      return { status: 0, stdout: raw };
+    }
+    return { status: 1, stderr: "manifest unknown" };
+  }), /Leave this release .* unfinished/);
+  assert.equal(copied, true);
 });

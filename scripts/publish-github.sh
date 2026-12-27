@@ -9,10 +9,8 @@ marker="<!-- flint-release-manifest: ${MANIFEST_SHA256:?} -->"
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 
-check_channel() {
-  gh api --paginate --slurp "repos/$repo/releases?per_page=100" |
-    jq -ce '[.[][] | select(.draft == false) | .tag_name | select(startswith("cli/v")) | ltrimstr("cli/v")]' |
-    node "$(dirname "$0")/check-release-channel.mjs" "$version" GitHub
+check_tag() {
+  node "$(dirname "$0")/check-release-tag.mjs" "$tag"
 }
 
 # The authenticated releases list includes drafts. A failed lookup is fatal.
@@ -33,7 +31,7 @@ if [[ "$release" == '{}' ]]; then
   if [[ "$IS_PRERELEASE" == true ]]; then
     flags+=(--prerelease)
   fi
-  check_channel
+  check_tag
   gh release create "$tag" --repo "$repo" --title "Flint CLI $version" \
     --notes "$notes" --generate-notes --verify-tag --draft "${flags[@]}"
   release="$(find_release)"
@@ -58,12 +56,12 @@ for file in "${assets[@]}"; do
   if [[ "$(jq -r '.state' <<< "$asset")" == starter && "$draft" == true ]]; then
     # GitHub can leave an empty starter record after a failed upload.
     asset_id="$(jq -er 'select(.size == 0) | .id' <<< "$asset")"
-    check_channel
+    check_tag
     gh api --method DELETE "repos/$repo/releases/assets/$asset_id"
     asset='{}'
   fi
   if [[ "$asset" == '{}' && "$draft" == true ]]; then
-    check_channel
+    check_tag
     gh release upload "$tag" "$file" --repo "$repo"
     asset="$(gh api "repos/$repo/releases/$release_id" |
       jq -ce --arg name "$name" '.assets[] | select(.name == $name)')"
@@ -79,6 +77,6 @@ if [[ "$draft" == true ]]; then
   if [[ "$IS_PRERELEASE" == true ]]; then
     make_latest=false
   fi
-  check_channel
+  check_tag
   gh api --method PATCH "repos/$repo/releases/$release_id" -F draft=false -f "make_latest=$make_latest" --silent
 fi

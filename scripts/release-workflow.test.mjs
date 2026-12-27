@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 const workflow = readFileSync(new URL("../.github/workflows/cli-release.yml", import.meta.url), "utf8");
@@ -137,4 +138,72 @@ test("snapshot and release prepare packages on Linux before the OS install matri
   assert.match(install, /os: \[ubuntu-latest, macos-latest, windows-latest\]/);
   assert.match(install, /run: node scripts\/test-install\.mjs/);
   assert.doesNotMatch(install, /prepare-release-packages|run: npm pack|package-npm/);
+});
+
+test("a Homebrew write uses the live release tags and the CLI repository token", t => {
+  const step = jobs.get("homebrew").split("      - name: Publish Homebrew formula")[1];
+  const run = step.match(/^        run: \|\n((?:^ {10}.*\n)+)/m)[1].replace(/^ {10}/gm, "");
+  const dir = mkdtempSync(join(tmpdir(), "flint-tap-publish-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const tap = join(dir, "tap");
+  const working = join(dir, "working");
+  mkdirSync(join(working, "dist"), { recursive: true });
+  const scripts = join(working, "scripts");
+  mkdirSync(scripts);
+  for (const name of ["check-homebrew-update.sh", "check-release-tag.mjs", "release-version.mjs"]) {
+    copyFileSync(fileURLToPath(new URL(name, import.meta.url)), join(scripts, name));
+  }
+  const git = (...args) => {
+    const result = spawnSync("git", args, { encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  git("init", tap);
+  mkdirSync(join(tap, "Formula"));
+  writeFileSync(join(tap, "Formula", "flint.rb"), '  version "2.0.0"\n');
+  git("-C", tap, "add", "Formula/flint.rb");
+  git("-C", tap, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "-m", "Initial formula");
+  git("-C", tap, "config", "receive.denyCurrentBranch", "updateInstead");
+  const initial = git("-C", tap, "rev-parse", "HEAD");
+  writeFileSync(join(working, "dist", "flint.rb"), '  version "2.1.0"\n');
+  writeFileSync(join(dir, "gh"), `#!/usr/bin/env bash
+set -eu
+case "$1" in
+  auth) test "$GH_TOKEN" = tap-token ;;
+  repo) test "$GH_TOKEN" = tap-token; git clone "$TEST_TAP" "$4" ;;
+  api) test "$GH_TOKEN" = workflow-token; test "$TAG_DATA" != unreadable; printf '%s\\n' "$TAG_DATA" ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
+  for (const [tags, error] of [
+    ['[[{"name":"cli/v2.2.0"}]]', /Leave this release .* unfinished/],
+    ["unreadable", /Cannot read GitHub release tags/],
+    ['[[{"name":"cli/v2.1.0"}]]', null],
+    ['[[{"name":"cli/v2.1.0"}]]', null],
+  ]) {
+    const result = spawnSync("bash", ["-eo", "pipefail", "-c", run], {
+      encoding: "utf8", cwd: working, env: {
+        ...process.env, PATH: `${dir}:${process.env.PATH}`, TEST_TAP: tap, TAG_DATA: tags,
+        TMPDIR: dir, GITHUB_REPOSITORY: "example/example", GITHUB_REF_NAME: "cli/v2.1.0",
+        GITHUB_TOKEN: "workflow-token", GH_TOKEN: "tap-token", CLI_VERSION: "2.1.0",
+      },
+    });
+    if (error) {
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, error);
+      assert.equal(git("-C", tap, "rev-parse", "HEAD"), initial);
+    } else {
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(readFileSync(join(tap, "Formula", "flint.rb"), "utf8"), '  version "2.1.0"\n');
+      assert.equal(git("-C", tap, "rev-list", "--count", "HEAD"), "2");
+    }
+  }
+});
+
+test("all four publishers authorize live tag reads with the workflow token", () => {
+  for (const job of ["npm", "docker", "publish-github", "homebrew"]) {
+    const body = jobs.get(job);
+    assert.match(body, /^      contents: (read|write)$/m);
+    assert.match(body, /GITHUB_TOKEN: \$\{\{ github\.token \}\}/);
+  }
 });

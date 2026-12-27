@@ -214,8 +214,12 @@ jobs:
         with:
           artifact-ids: ${{ needs.release.outputs.artifact_id }}
           path: dist
-      - name: Verify approved GitHub publication bytes
-        run: node scripts/release-manifest.mjs verify dist archives "${{ needs.release.outputs.manifest_sha256 }}" "$GITHUB_REF_NAME" "$GITHUB_SHA"
+      - name: Verify approved GitHub publication bytes and release tag
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/release-manifest.mjs verify dist archives "${{ needs.release.outputs.manifest_sha256 }}" "$GITHUB_REF_NAME" "$GITHUB_SHA"
+          node scripts/check-release-tag.mjs "$GITHUB_REF_NAME"
       - uses: actions/attest-build-provenance@96b4a1ef7235a096b17240c259729fdd70c83d45 # v2
         with:
           subject-path: |
@@ -224,7 +228,7 @@ jobs:
             dist/checksums.txt
       - name: Publish or verify GitHub release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
           MANIFEST_SHA256: ${{ needs.release.outputs.manifest_sha256 }}
           CLI_VERSION: ${{ needs.release.outputs.cli_version }}
           IS_PRERELEASE: ${{ needs.release.outputs.is_prerelease }}
@@ -251,6 +255,7 @@ jobs:
       - name: Publish Homebrew formula
         env:
           GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
           CLI_VERSION: ${{ needs.release.outputs.cli_version }}
         run: |
           tap_dir="$(mktemp -d)"
@@ -266,6 +271,7 @@ jobs:
             echo "Homebrew formula already matches ${CLI_VERSION}"
           else
             git -C "$tap_dir" commit -m "flint ${CLI_VERSION}"
+            node scripts/check-release-tag.mjs "$GITHUB_REF_NAME"
             git -C "$tap_dir" push origin HEAD
           fi
 
@@ -289,6 +295,8 @@ jobs:
       - name: Enable npm trusted publishing
         run: npm install --global npm@12.0.1
       - name: Publish npm platform packages and wrapper
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/publish-npm.mjs dist "${{ needs.release.outputs.manifest_sha256 }}" "$GITHUB_REF_NAME" "$GITHUB_SHA"
 
   npm-readiness:
@@ -337,6 +345,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes skopeo
       - name: Publish or verify the immutable reviewed container
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/publish-container.mjs dist "${{ needs.release.outputs.manifest_sha256 }}" "$GITHUB_REF_NAME" "$GITHUB_SHA" "$HOME/.docker/config.json"
 
   verify-published:
