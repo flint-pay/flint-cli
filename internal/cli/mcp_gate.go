@@ -128,6 +128,7 @@ func mcpDecideGate(policy mcpPolicy, call mcpGateInput) mcpGateDecision {
 // One gate belongs to one child invocation. It authorizes the request prepared
 // by that invocation, rather than executing a command again after approval.
 type mcpCallGate struct {
+	command         *Command
 	effect          map[string]any
 	selfRevocation  bool
 	entry           opindex.Entry

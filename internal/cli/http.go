@@ -227,8 +227,9 @@ func (a *App) doRequest(ctx context.Context, baseURL, key, method, path string, 
 // discover the server's default version without downloading the OpenAPI document.
 func (a *App) doAPIRequest(ctx context.Context, baseURL, key, method, path string, body []byte, idempotencyKey string, debug, versionProbe bool) (result *apiResponse, requestErr *CLIError) {
 	responseStatus := 0
-	history := requestHistory{started: time.Now()}
-	replaySafe := method == http.MethodGet || idempotencyKey != "" && !unknownRawOperation(responseContract(ctx))
+	command := responseContract(ctx)
+	history := requestHistory{started: time.Now(), command: command}
+	replaySafe := method == http.MethodGet || idempotencyKey != "" && !unknownRawOperation(command)
 	responseLimit := 16 << 20
 	if method == http.MethodGet && strings.SplitN(path, "?", 2)[0] == "/v1/openapi.json" {
 		responseLimit = 64 << 20
@@ -287,7 +288,7 @@ func (a *App) doAPIRequest(ctx context.Context, baseURL, key, method, path strin
 			req.GetBody = nil
 		}
 		req.Header.Set("Accept", "application/json")
-		if command := responseContract(ctx); command != nil && command.ResponseMediaType != "" {
+		if command != nil && command.ResponseMediaType != "" {
 			req.Header.Set("Accept", command.ResponseMediaType)
 		}
 		if key != "" {
@@ -299,22 +300,14 @@ func (a *App) doAPIRequest(ctx context.Context, baseURL, key, method, path strin
 		if !versionProbe {
 			req.Header.Set("Flint-Version", apispec.APIVersion())
 		}
-		if command := responseContract(ctx); command != nil {
-			if operation, ok := openAPIOperationByID(command.OperationID); ok {
-				for _, parameter := range operation.Parameters {
-					if parameter["name"] == "Flint-Challenge-Token" {
-						if token := os.Getenv("FLINT_CHALLENGE_TOKEN"); token != "" {
-							req.Header.Set("Flint-Challenge-Token", token)
-						}
-					}
+		if command != nil && command.contract != nil {
+			if command.contract.challenge {
+				if token := os.Getenv(challengeTokenEnvironment); token != "" {
+					req.Header.Set(challengeTokenHeader, token)
 				}
 			}
-		}
-		if command := responseContract(ctx); command != nil {
-			if operation, ok := openAPIOperationByID(command.OperationID); ok {
-				if mediaType, _ := requestContentSchema(operation.RequestBody); mediaType == "application/x-www-form-urlencoded" {
-					req.Header.Set("Content-Type", mediaType)
-				}
+			if command.contract.mediaType == "application/x-www-form-urlencoded" {
+				req.Header.Set("Content-Type", command.contract.mediaType)
 			}
 		}
 		if len(body) > 0 && req.Header.Get("Content-Type") == "" {
@@ -799,6 +792,11 @@ func idempotencyRetryAdvice(retry, key string) string {
 func invalidResponseError(code, message string, cause error) *CLIError {
 	return &CLIError{ExitCode: ExitAPI, Type: errorTypeAPI, Code: code, Message: message, Cause: cause}
 }
+
+const (
+	challengeTokenHeader      = "Flint-Challenge-Token"
+	challengeTokenEnvironment = "FLINT_CHALLENGE_TOKEN"
+)
 
 func newIdempotencyKey() (string, error) {
 	b := make([]byte, 16)

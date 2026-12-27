@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -37,20 +38,23 @@ func TestStartupRegistryParity(t *testing.T) {
 			}
 		}
 	}
-	source, err := os.ReadFile("../spec/openapi.json")
-	if err != nil {
+	dir := t.TempDir()
+	source, catalogPath, provenancePath := "../spec/openapi.json", filepath.Join(dir, "catalog.bin"), filepath.Join(dir, "provenance.json")
+	if err := GenerateCatalog(source, catalogPath, provenancePath); err != nil {
 		t.Fatal(err)
 	}
-	regenerated, err := packRegistry(source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	checked, err := os.ReadFile("../spec/data/catalog.bin")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(regenerated, checked) {
-		t.Fatal("catalog generation is not reproducible; run go generate ./internal/cli")
+	for generated, committed := range map[string]string{catalogPath: "../spec/data/catalog.bin", provenancePath: "../spec/provenance.json"} {
+		a, err := os.ReadFile(generated)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(committed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(a, b) {
+			t.Fatalf("%s is stale. Run go generate ./internal/cli", committed)
+		}
 	}
 	// Registries are per App: parser/test changes cannot corrupt later callers.
 	got.Commands[0].Description = "changed"
@@ -296,6 +300,13 @@ func TestCatalogOperationParity(t *testing.T) {
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("sharded command resolution differs for %v", words)
 			}
+			if actual := got.Command; !actual.Local && actual.OperationID != "" {
+				resolved, e := resolveExecutionCommand(actual)
+				if e != nil || resolved.Method != want.Command.Method || resolved.APIPath != want.Command.APIPath ||
+					resolved.EnvironmentAffinity != want.Command.EnvironmentAffinity || resolved.Supports.Pagination != want.Command.Supports.Pagination {
+					t.Fatalf("%v: invalid named execution contract: %v", words, e)
+				}
+			}
 		}
 	}
 	for path, methods := range full.Paths {
@@ -312,6 +323,20 @@ func TestCatalogOperationParity(t *testing.T) {
 				!reflect.DeepEqual(got.RequestBody, want.RequestBody) {
 				t.Fatalf("%s %s: route, parameters or request schema differ (resolved %s)", method, path, got.OperationID)
 			}
+			raw, _ := fullRegistry.ByName("api")
+			resolved, e := resolveExecutionCommand(resolveAPICommand(raw, Options{Positionals: []string{method, strings.Join(actualPath, "/")}}))
+			if e != nil {
+				t.Fatalf("%s: invalid raw execution contract: %v", id, e)
+			}
+			record := resolved.contract
+			if record == nil || !reflect.DeepEqual(record.operation, want) || record.policy.Path != path {
+				t.Fatalf("%s: execution record differs from reviewed source", id)
+			}
+			for name, schema := range record.schemas {
+				if !reflect.DeepEqual(schema, full.Components.Schemas[name]) {
+					t.Fatalf("%s: resolved component %s differs", id, name)
+				}
+			}
 			expectedPolicy, _ := expected.OperationSafety(id)
 			policy, found := compact.OperationSafety(id)
 			if !found || !reflect.DeepEqual(policy, expectedPolicy) {
@@ -324,7 +349,7 @@ func TestCatalogOperationParity(t *testing.T) {
 			}
 			// Compare the execution classifier against the uncompressed spec,
 			// including operations with no dedicated named command.
-			probe := &Command{OperationID: id}
+			probe := resolved
 			wantKey := "none"
 			for _, parameter := range want.Parameters {
 				if parameter["in"] == "header" && parameter["name"] == "Idempotency-Key" {

@@ -1,11 +1,11 @@
 package spec
 
 import (
-	"bytes"
 	"cmp"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -27,8 +27,8 @@ var catalogData []byte
 
 const (
 	magic         = "FLINTCAT"
-	formatVersion = 1
-	headerSize    = len(magic) + 1 + sha256.Size
+	formatVersion = 2
+	headerSize    = len(magic) + 1
 	pageSize      = 256 << 10
 	maxFrameSize  = 8 << 20
 	maxSpecSize   = 128 << 20
@@ -45,7 +45,7 @@ type frame struct {
 
 // The header is followed by the big-endian JSON directory length, directory,
 // and concatenated Zstandard frames. Frame offsets are relative to the start
-// of the frame data. The header checksum covers everything after the header.
+// of the frame data.
 type directory struct {
 	APIVersion        string              `json:"api_version"`
 	SnapshotSHA256    string              `json:"snapshot_sha256"`
@@ -58,6 +58,7 @@ type directory struct {
 }
 
 type provenancePin struct {
+	CatalogSHA256  string `json:"catalog_sha256"`
 	SHA256         string `json:"sha256"`
 	OperationCount int    `json:"operation_count"`
 }
@@ -99,9 +100,9 @@ func openCatalog(data []byte, pin provenancePin) (*catalog, error) {
 	if len(data) < headerSize+4 || string(data[:len(magic)]) != magic || data[len(magic)] != formatVersion {
 		return nil, fmt.Errorf("missing or unsupported catalog format")
 	}
-	digest := sha256.Sum256(data[headerSize:])
-	if !bytes.Equal(digest[:], data[len(magic)+1:headerSize]) {
-		return nil, fmt.Errorf("catalog integrity check failed")
+	digest := sha256.Sum256(data)
+	if hex.EncodeToString(digest[:]) != pin.CatalogSHA256 {
+		return nil, fmt.Errorf("catalog does not match the verified archive pin")
 	}
 	body := data[headerSize+4:]
 	size := int(binary.BigEndian.Uint32(data[headerSize:]))
@@ -235,6 +236,10 @@ var snapshot = sync.OnceValue(func() []byte {
 func Operation(id string, dst any) bool {
 	c := requireCatalog()
 	return c.decode(c.Operations, id, dst)
+}
+
+func SchemaNames() []string {
+	return slices.Sorted(maps.Keys(requireCatalog().Schemas))
 }
 
 func Schema(name string, dst any) bool {

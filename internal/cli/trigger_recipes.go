@@ -9,6 +9,7 @@ type triggerRecipe struct {
 	Steps     []triggerStep `json:"steps"`
 }
 type triggerStep struct {
+	command           *Command
 	Name, OperationID string
 	Path, Query       map[string]string
 	Body              map[string]any

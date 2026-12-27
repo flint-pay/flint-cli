@@ -136,7 +136,7 @@ func TestMCPSecretStorageFailurePreservesSuccessfulResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	const secret = "fixture-opaque-secret"
-	result, notes, fields := maskMCPResult("createAPIKey", map[string]any{
+	result, notes, fields := maskMCPResult(&Command{OperationID: "createAPIKey"}, map[string]any{
 		"data": map[string]any{"api_key_id": "key_fixture", "secret_key": secret},
 	}, "echoing "+secret)
 	notes += app.mcpSecretNote(fields)
@@ -173,7 +173,7 @@ func TestMCPSecretResultPreservesPublicURLsAndMasksCapabilities(t *testing.T) {
 		"url": bearer, "return_url": public, "signed_download": signed,
 		"opaque": map[string]any{"signing_secret": "fixture-signing-value"},
 	}}
-	result, _, fields := maskMCPResult("createCustomerAccessLink", input, "")
+	result, _, fields := maskMCPResult(&Command{OperationID: "createCustomerAccessLink"}, input, "")
 	data := mcpObject(mcpObject(result)["data"])
 	if data["return_url"] != public || data["url"] != mcpRedacted || data["signed_download"] != mcpRedacted ||
 		fields["/data/url"] != bearer || fields["/data/signed_download"] != signed ||
@@ -271,7 +271,7 @@ func TestMCPSecretResultPreservesOnlyPublicAPIKeyPrefixes(t *testing.T) {
 		map[string]any{"api_key_id": "key_fixture", "key_prefix": prefix},
 		map[string]any{"api_key_id": "key_bad_fixture", "key_prefix": fullKey},
 	}}
-	result, _, fields := maskMCPResult("listAPIKeys", input, "")
+	result, _, fields := maskMCPResult(&Command{OperationID: "listAPIKeys"}, input, "")
 	data := mcpObject(result)["data"].([]any)
 	if mcpObject(data[0])["key_prefix"] != prefix || mcpObject(data[1])["key_prefix"] != mcpRedacted ||
 		len(fields) != 1 || fields["/data/1/key_prefix"] != fullKey {

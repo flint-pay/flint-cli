@@ -2,6 +2,7 @@ package e2e_test
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -560,8 +561,7 @@ func buildCLI(t *testing.T) string {
 			name += ".exe"
 		}
 		builtCLI.path = filepath.Join(builtCLI.dir, name)
-		build := exec.Command("go", "build", "-trimpath", "-buildvcs=false", "-o", builtCLI.path, "../cmd/flint")
-		builtCLI.output, builtCLI.err = build.CombinedOutput()
+		builtCLI.output, builtCLI.err = buildCLIWithCatalog(builtCLI.path, "")
 	})
 	if builtCLI.err != nil {
 		t.Fatalf("build CLI: %v\n%s", builtCLI.err, builtCLI.output)
@@ -571,4 +571,35 @@ func buildCLI(t *testing.T) string {
 
 func generatedBodyArgument(argument cli.Arg) bool {
 	return argument.BodyPath != "" && !strings.Contains(argument.BodyPath, ".") && argument.Name != "payment_source_token"
+}
+
+func sourceSchemaHash() (string, error) {
+	raw, err := os.ReadFile("../internal/spec/openapi.json")
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(raw)), nil
+}
+
+func buildCLIWithCatalog(path, overlay string) ([]byte, error) {
+	hash, err := sourceSchemaHash()
+	if err != nil {
+		return nil, err
+	}
+	args := []string{"build", "-trimpath", "-buildvcs=false", "-ldflags", "-X main.schemaHash=" + hash, "-o", path}
+	if overlay != "" {
+		args = append(args, "-overlay", overlay)
+	}
+	return exec.Command("go", append(args, "../cmd/flint")...).CombinedOutput()
+}
+
+func TestBuiltCLIReportsPinnedSchemaHash(t *testing.T) {
+	want, err := sourceSchemaHash()
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr := runBuiltCLI(t, buildCLI(t), []string{"version", "--output", "json", "--field", "schema_hash"}, "", "", "http://127.0.0.1:1", "")
+	if code != cli.ExitOK || strings.TrimSpace(stdout) != want {
+		t.Fatalf("compiled schema hash: exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
 }

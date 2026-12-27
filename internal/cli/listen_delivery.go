@@ -25,7 +25,7 @@ func (a *App) signListenDelivery(ctx context.Context, timeout time.Duration, sou
 	// signing succeeds, a permanent error arrives, or listening ends.
 	var retries, configurationRaces, expiredFrames int
 	for {
-		resp, e := a.doRequestWithin(ctx, timeout, source.baseURL, source.key, http.MethodPost, path, body, "", false)
+		resp, e := a.doRequestWithin(source.context(ctx, "signWebhookEndpointDelivery"), timeout, source.baseURL, source.key, http.MethodPost, path, body, "", false)
 		if e != nil {
 			retry := listenSigningRetryable(e)
 			if e.HTTPStatus == http.StatusConflict && e.Code == "CONCURRENT_MODIFICATION" {

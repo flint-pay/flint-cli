@@ -92,6 +92,7 @@ func (s *listenStreamState) deliveryGrace(timeout time.Duration) time.Duration {
 
 // Signing credentials stay in memory for this stream, like its API credential.
 type listenDeliverySource struct {
+	contracts  *listenContracts
 	baseURL    string
 	key        string
 	endpointID string
@@ -131,7 +132,7 @@ func (r listenActivityReader) Read(buffer []byte) (int, error) {
 	return n, err
 }
 
-func (a *App) executeListen(ctx context.Context, _ *Command, opts Options, req preparedRequest, key, baseURL string) (any, *CLIError) {
+func (a *App) executeListen(ctx context.Context, cmd *Command, opts Options, req preparedRequest, key, baseURL string) (any, *CLIError) {
 	if opts.Output == "json" && opts.MaxEvents == 0 && opts.For == 0 {
 		return nil, usageError("STREAM_BOUND_REQUIRED", "JSON streaming requires --max-events or --for so automation cannot hang indefinitely. Use --output ndjson for an intentionally unbounded stream.", "for")
 	}
@@ -140,6 +141,9 @@ func (a *App) executeListen(ctx context.Context, _ *Command, opts Options, req p
 	}
 	forwardTo := lastRawOption(opts, "forward-to")
 	source := listenDeliverySource{baseURL: baseURL, key: key, endpointID: listenEndpointID(opts), selected: listenSelectedTypes(opts)}
+	if cmd.contract != nil {
+		source.contracts = cmd.contract.listen
+	}
 	origin := ""
 	if len(opts.Raw["forward-to"]) > 0 {
 		if _, err := validateLocalForwardURL(forwardTo); err != nil {
@@ -762,7 +766,15 @@ func (a *App) consumeListenWebhookEvent(ctx context.Context, frame listenSSEFram
 	}
 	eventLabel := terminalSafe(event.EventType) + " " + terminalSafe(event.WebhookEventID)
 	if !listenRawPresent(event.Payload) && listenRawPresent(event.Data) {
-		projected, err := projectListenEnvelope(frame.Data, event.EventType)
+		catalog := source.contracts
+		if catalog == nil {
+			var e *CLIError
+			catalog, e = bindListenContracts()
+			if e != nil {
+				return e
+			}
+		}
+		projected, err := catalog.project(frame.Data, event.EventType)
 		if err != nil {
 			return invalidResponseError("INVALID_STREAM_PAYLOAD", "Could not read the webhook delivery envelope.", err)
 		}

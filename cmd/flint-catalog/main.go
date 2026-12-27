@@ -9,10 +9,10 @@ import (
 )
 
 func main() {
-	if len(os.Args) != 3 {
-		log.Fatal("usage: flint-catalog SOURCE.json OUTPUT.bin")
+	if len(os.Args) != 4 {
+		log.Fatal("usage: flint-catalog SOURCE.json OUTPUT.bin PROVENANCE.json")
 	}
-	if err := cli.GenerateCatalog(os.Args[1], os.Args[2]); err != nil {
+	if err := cli.GenerateCatalog(os.Args[1], os.Args[2], os.Args[3]); err != nil {
 		log.Fatal(err)
 	}
 }

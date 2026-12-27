@@ -35,7 +35,14 @@ func commandIdempotencyClass(cmd *Command) string {
 	if cmd == nil || cmd.Local || cmd.OperationID == "" {
 		return "none"
 	}
-	operation, _ := openAPIOperationByID(cmd.OperationID)
+	if cmd.contract != nil {
+		return cmd.contract.keyClass
+	}
+	operation, _ := cmd.operation()
+	return operationKeyClass(operation)
+}
+
+func operationKeyClass(operation openAPIOperation) string {
 	for _, parameter := range operation.Parameters {
 		if parameter["in"] == "header" && parameter["name"] == "Idempotency-Key" {
 			if parameter["required"] == true {
@@ -82,7 +89,7 @@ func (a *App) prepareRequest(ctx context.Context, cmd *Command, opts Options, re
 	if e := validateExpansions(cmd.OperationID, opts.Expand); e != nil {
 		return req, e
 	}
-	if cmd.CanonicalName == "api" {
+	if cmd.CanonicalName == "api" && opts.rawCommand == nil {
 		if e := validateRawPublicRoute(cmd.Method, cmd.APIPath); e != nil {
 			return req, e
 		}
@@ -290,7 +297,7 @@ func (a *App) prepareRequest(ctx context.Context, cmd *Command, opts Options, re
 	}
 	// Public API handlers with request schemas decode JSON even when every field
 	// is optional. Send an empty object so omission means no fields, not invalid JSON.
-	operation, _ := openAPIOperationByID(cmd.OperationID)
+	operation, _ := cmd.operation()
 	if len(body) > 0 || opts.Input != "" || cmd.InputSchema != "" || operation.RequestBody != nil {
 		mediaType, _ := requestContentSchema(operation.RequestBody)
 		if mediaType == "application/x-www-form-urlencoded" {
@@ -688,11 +695,10 @@ func validateRawPublicRoute(method, path string) *CLIError {
 	if strings.Contains(strings.ToLower(u.EscapedPath()), "%2f") || strings.Contains(strings.ToLower(u.EscapedPath()), "%5c") {
 		return usageError("NON_PUBLIC_API_PATH", "API path separators must not be escaped.", "path")
 	}
-	if _, ok := matchPublicOperation(method, path); ok {
-		return nil
-	}
 	if u.RawPath != "" {
-		return usageError("UNDOCUMENTED_API_OPERATION", "Unknown API routes require a canonical escaped /v1/ path.", "path")
+		if _, ok := matchPublicRoute(method, path); !ok {
+			return usageError("UNDOCUMENTED_API_OPERATION", "Unknown API routes require a canonical escaped /v1/ path.", "path")
+		}
 	}
 	return nil
 }

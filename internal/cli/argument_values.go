@@ -30,7 +30,7 @@ func queryTimeDescription(description string) string {
 // Enrich existing arguments only. A4 owns generating new body flags.
 func applyArgumentValues(cmd *Command) {
 	reader := argumentReader()
-	operation, _ := openAPIOperationByID(cmd.OperationID)
+	operation, _ := cmd.operation()
 	_, body := requestContentSchema(operation.RequestBody)
 	parameters := operationParameterSchemas(cmd.OperationID)
 	for i := range cmd.Arguments {

@@ -58,7 +58,7 @@ func commandDiscoverySchema(cmd *Command, input bool) (*schemaview.Reader, map[s
 					required = append(required, arg.Name)
 				}
 			}
-		} else if operation, ok := openAPIOperationByID(cmd.OperationID); ok {
+		} else if operation, ok := cmd.operation(); ok {
 			for _, param := range operation.Parameters {
 				location, _ := param["in"].(string)
 				if location != "path" && location != "query" {
@@ -85,7 +85,7 @@ func commandDiscoverySchema(cmd *Command, input bool) (*schemaview.Reader, map[s
 		// Parameters sit outside body variants and survive a closed selected branch.
 		schema = map[string]any{"allOf": []any{schema, map[string]any{"type": "object", "properties": props, "required": required}}}
 	}
-	return schemaview.NewLazy(root, resolveComponentReference), schema, nil
+	return schemaview.NewLazy(root, cmd.resolveComponent), schema, nil
 }
 func queryDiscoverySchema(schema map[string]any) map[string]any {
 	schema = maps.Clone(schema)

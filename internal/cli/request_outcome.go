@@ -21,6 +21,7 @@ type requestAttempt struct {
 }
 
 type requestHistory struct {
+	command    *Command
 	sent       bool
 	started    time.Time
 	attempts   []*requestAttempt
@@ -109,7 +110,12 @@ func (h *requestHistory) finalError(ctx context.Context, e *CLIError, method, pa
 		code, message = "CLIENT_CANCELED", "The request was canceled after "+seconds+" seconds."
 	}
 	message += " Its outcome is unknown."
-	reads := recoveryReads(method, path, key)
+	var reads []map[string]string
+	if h.command != nil {
+		reads = operationRecoveryReads(h.command.OperationID, path, key)
+	} else {
+		reads = recoveryReads(method, path, key)
+	}
 	if len(reads) > 0 {
 		routes := make([]string, 0, len(reads))
 		for _, read := range reads {
@@ -179,10 +185,14 @@ func (h *requestHistory) finalError(ctx context.Context, e *CLIError, method, pa
 // Match the actual operation, including flint api calls. CLI command names and
 // convenience aliases do not define recovery semantics.
 func recoveryReads(method, path, key string) []map[string]string {
-	operation, ok := matchPublicOperation(method, path)
+	operation, ok := matchPublicRoute(method, path)
 	if !ok {
 		return []map[string]string{}
 	}
+	return operationRecoveryReads(operation.OperationID, path, key)
+}
+
+func operationRecoveryReads(id, path, key string) []map[string]string {
 	parsed, err := url.Parse(path)
 	if err != nil {
 		return []map[string]string{}
@@ -194,7 +204,7 @@ func recoveryReads(method, path, key string) []map[string]string {
 		}
 		return map[string]string{"method": "GET", "path": path}
 	}
-	switch operation.OperationID {
+	switch id {
 	case "confirmPaymentIntent", "capturePaymentIntent":
 		return []map[string]string{read(parent, false)}
 	case "payOrder":

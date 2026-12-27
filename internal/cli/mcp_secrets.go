@@ -73,7 +73,7 @@ func mcpCredentialURL(text string) bool {
 
 // mcpSchemaSecrets finds marked values before projection can rename, filter, or
 // extract them. Any matching schema branch can mark a value secret.
-func mcpSchemaSecrets(value any, path string, schema map[string]any, fields map[string]any, refs map[string]bool) {
+func (cmd *Command) mcpSchemaSecrets(value any, path string, schema map[string]any, fields map[string]any, refs map[string]bool) {
 	if value == nil || schema == nil {
 		return
 	}
@@ -82,16 +82,16 @@ func mcpSchemaSecrets(value any, path string, schema map[string]any, fields map[
 		return
 	}
 	if ref, _ := schema["$ref"].(string); ref != "" && !refs[ref] {
-		if component, ok := resolveComponentReference(ref); ok {
+		if component, ok := cmd.resolveComponent(ref); ok {
 			refs[ref] = true
-			mcpSchemaSecrets(value, path, component, fields, refs)
+			cmd.mcpSchemaSecrets(value, path, component, fields, refs)
 			delete(refs, ref)
 		}
 	}
 	for _, keyword := range []string{"allOf", "anyOf", "oneOf"} {
 		branches, _ := schema[keyword].([]any)
 		for _, branch := range branches {
-			mcpSchemaSecrets(value, path, mcpObject(branch), fields, refs)
+			cmd.mcpSchemaSecrets(value, path, mcpObject(branch), fields, refs)
 		}
 	}
 	switch node := value.(type) {
@@ -105,12 +105,12 @@ func mcpSchemaSecrets(value any, path string, schema map[string]any, fields map[
 			// A recursive reference can be visited again after descending
 			// into a child value.
 			if child != nil {
-				mcpSchemaSecrets(item, mcpSecretPath(path, name), child, fields, map[string]bool{})
+				cmd.mcpSchemaSecrets(item, mcpSecretPath(path, name), child, fields, map[string]bool{})
 			}
 		}
 	case []any:
 		for i, item := range node {
-			mcpSchemaSecrets(item, path+"/"+strconv.Itoa(i), mcpObject(schema["items"]), fields, map[string]bool{})
+			cmd.mcpSchemaSecrets(item, path+"/"+strconv.Itoa(i), mcpObject(schema["items"]), fields, map[string]bool{})
 		}
 	}
 }
@@ -126,17 +126,20 @@ func mcpSecretPath(parent, name string) string {
 	return parent + "/" + mcpPointerEscape.Replace(name)
 }
 
-func mcpResponseSecrets(operationID string, value any) map[string]any {
+func mcpResponseSecrets(cmd *Command, value any) map[string]any {
 	fields := map[string]any{}
-	op, _ := openAPIOperationByID(operationID)
+	if cmd == nil {
+		return fields
+	}
+	op, _ := cmd.operation()
 	for status, response := range op.Responses {
 		if strings.HasPrefix(status, "2") {
 			jsonContent := mcpObject(mcpObject(response["content"])["application/json"])
-			mcpSchemaSecrets(value, "", mcpObject(jsonContent["schema"]), fields, map[string]bool{})
+			cmd.mcpSchemaSecrets(value, "", mcpObject(jsonContent["schema"]), fields, map[string]bool{})
 		}
 	}
 	// These responses contain capabilities that the current spec does not mark.
-	switch operationID {
+	switch cmd.OperationID {
 	case "createGiftCard", "rotateGiftCardCode":
 		if code := mcpObject(mcpObject(value)["data"])["code"]; code != nil {
 			fields["/data/code"] = code
@@ -307,8 +310,8 @@ func (a *App) saveMCPSecrets(fields map[string]any) (string, error) {
 	return path, nil
 }
 
-func maskMCPResult(operationID string, value any, warnings string) (any, string, map[string]any) {
-	fields := mcpResponseSecrets(operationID, value)
+func maskMCPResult(cmd *Command, value any, warnings string) (any, string, map[string]any) {
+	fields := mcpResponseSecrets(cmd, value)
 	value = mcpMaskResult(value, "", fields)
 	warnings = mcpRedactCredentialText(warnings)
 	echoes := mcpSecretEchoes(fields)

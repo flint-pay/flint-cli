@@ -12,7 +12,7 @@ import (
 	apispec "github.com/flint-pay/flint-cli/internal/spec"
 )
 
-//go:generate go run -tags flint_cataloggen ../../cmd/flint-catalog ../spec/openapi.json ../spec/data/catalog.bin
+//go:generate go run -tags flint_cataloggen ../../cmd/flint-catalog ../spec/openapi.json ../spec/data/catalog.bin ../spec/provenance.json
 
 // Command's public JSON deliberately omits renderer and discovery controls.
 // Preserve those and generated argument markers in the private build artifact.
@@ -26,7 +26,7 @@ type startupCommand struct {
 // GenerateCatalog runs in the standalone generator process. Seed the full
 // snapshot reader before building commands, so regeneration never reads a
 // previous catalog.
-func GenerateCatalog(source, path string) error {
+func GenerateCatalog(source, path, provenancePath string) error {
 	snapshot, err := os.ReadFile(source)
 	if err != nil {
 		return err
@@ -39,6 +39,17 @@ func GenerateCatalog(source, path string) error {
 	if err != nil {
 		return err
 	}
+	provenance, err := apispec.CatalogProvenance(raw)
+	if err != nil {
+		return err
+	}
+	if err := writeCatalogFile(path, raw); err != nil {
+		return err
+	}
+	return writeCatalogFile(provenancePath, provenance)
+}
+
+func writeCatalogFile(path string, raw []byte) error {
 	file, err := os.CreateTemp(filepath.Dir(path), ".catalog-*")
 	if err != nil {
 		return err
@@ -260,21 +271,34 @@ func schemaComponent(name string) (map[string]any, bool) {
 	actual, _ := schemaComponents.LoadOrStore(name, node)
 	return actual.(map[string]any), true
 }
-func resolveComponentReference(ref string) (map[string]any, bool) {
+func componentReferenceName(ref string) (string, bool) {
 	name, ok := strings.CutPrefix(ref, "#/components/schemas/")
+	return strings.ReplaceAll(strings.ReplaceAll(name, "~1", "/"), "~0", "~"), ok
+}
+
+func resolveComponentReference(ref string) (map[string]any, bool) {
+	name, ok := componentReferenceName(ref)
 	if !ok {
 		return nil, false
 	}
-	name = strings.ReplaceAll(strings.ReplaceAll(name, "~1", "/"), "~0", "~")
 	return schemaComponent(name)
 }
 
 // Load only the definitions reachable from this command, including discriminator
 // mapping targets. Full event/catalog inspection still uses loadOpenAPI.
 func commandOpenAPI(cmd *Command, input bool) openAPIDocument {
-	doc := openAPIDocument{}
-	doc.Components.Schemas = map[string]map[string]any{}
-	op, _ := openAPIOperationByID(cmd.OperationID)
+	var doc openAPIDocument
+	if cmd.contract != nil {
+		doc.Components.Schemas = cmd.contract.schemas
+	} else {
+		op, _ := cmd.operation()
+		doc.Components.Schemas = commandSchemaGraph(cmd, op, input, !input)
+	}
+	return doc
+}
+
+func commandSchemaGraph(cmd *Command, op openAPIOperation, input, output bool) map[string]map[string]any {
+	schemas := map[string]map[string]any{}
 	wanted := map[string]bool{}
 	if input {
 		if cmd.InputSchema != "" {
@@ -285,11 +309,18 @@ func commandOpenAPI(cmd *Command, input bool) openAPIDocument {
 		for _, parameter := range op.Parameters {
 			collectComponentRefs(parameter["schema"], wanted)
 		}
-	} else {
+	}
+	if output {
 		if cmd.OutputSchema != "" {
 			wanted[cmd.OutputSchema] = true
 		}
-		collectComponentRefs(responseSchema(op.Responses), wanted)
+		for _, response := range op.Responses {
+			content, _ := response["content"].(map[string]any)
+			for _, raw := range content {
+				media, _ := raw.(map[string]any)
+				collectComponentRefs(media["schema"], wanted)
+			}
+		}
 	}
 	for len(wanted) > 0 {
 		var name string
@@ -297,13 +328,15 @@ func commandOpenAPI(cmd *Command, input bool) openAPIDocument {
 			break
 		}
 		delete(wanted, name)
-		if _, ok := doc.Components.Schemas[name]; ok {
+		if _, ok := schemas[name]; ok {
 			continue
 		}
-		if node, ok := schemaComponent(name); ok {
-			doc.Components.Schemas[name] = node
-			collectComponentRefs(node, wanted)
+		node, ok := schemaComponent(name)
+		if !ok || node == nil {
+			panic("missing catalog component: " + name)
 		}
+		schemas[name] = node
+		collectComponentRefs(node, wanted)
 	}
-	return doc
+	return schemas
 }

@@ -22,16 +22,16 @@ func commandRequestUnion(cmd *Command) requestUnion {
 	if cached, ok := requestUnions.Load(cmd.OperationID); ok {
 		return cached.(requestUnion)
 	}
-	operation, _ := openAPIOperationByID(cmd.OperationID)
+	operation, _ := cmd.operation()
 	_, schema := requestContentSchema(operation.RequestBody)
-	resolved, err := argumentReader().Resolve(schema, "")
+	resolved, err := schemaview.NewLazy(nil, cmd.resolveComponent).Resolve(schema, "")
 	if err != nil {
 		panic(err)
 	}
 	var discriminator func(map[string]any) string
 	discriminator = func(node map[string]any) string {
 		if ref, ok := node["$ref"].(string); ok {
-			node, _ := resolveComponentReference(ref)
+			node, _ := cmd.resolveComponent(ref)
 			return discriminator(node)
 		}
 		if d, ok := node["discriminator"].(map[string]any); ok {

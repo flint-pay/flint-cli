@@ -283,7 +283,7 @@ func commandSchema(c *Command, input bool) (map[string]any, *CLIError) {
 		}
 	}
 	if input {
-		if operation, ok := openAPIOperationByID(c.OperationID); ok {
+		if operation, ok := c.operation(); ok {
 			_, schema := requestContentSchema(operation.RequestBody)
 			if schema != nil {
 				if schemaRefName(schema) == "" {
@@ -309,7 +309,7 @@ func commandSchema(c *Command, input bool) (map[string]any, *CLIError) {
 				}
 			}
 		}
-	} else if operation, ok := openAPIOperationByID(c.OperationID); ok {
+	} else if operation, ok := c.operation(); ok {
 		if schema := responseSchema(operation.Responses); schema != nil && schemaRefName(schema) == "" {
 			root = deepCopyMap(schema)
 		}

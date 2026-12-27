@@ -74,7 +74,8 @@ jobs:
       - name: Exercise listener forwarding and signature verification
         if: steps.waiver.outputs.waived != 'true'
         run: |
-          go build -trimpath -buildvcs=false -o "$RUNNER_TEMP/flint" ./cmd/flint
+          schema_hash="$(sha256sum internal/spec/openapi.json | awk '{print $1}')"
+          go build -trimpath -buildvcs=false -ldflags "-X main.schemaHash=$schema_hash" -o "$RUNNER_TEMP/flint" ./cmd/flint
           npm ci --prefix e2e/receiver --ignore-scripts --no-audit --no-fund
           FLINT_BIN="$RUNNER_TEMP/flint" bash scripts/test-sandbox-listener.sh
 

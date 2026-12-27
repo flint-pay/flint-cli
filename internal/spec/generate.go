@@ -167,16 +167,28 @@ func BuildCatalog(snapshot []byte, commands map[string][]byte, commandGroups map
 		return nil, err
 	}
 	header := append([]byte(magic), byte(formatVersion))
-	header = append(header, make([]byte, sha256.Size)...)
 	result := binary.BigEndian.AppendUint32(header, uint32(len(manifest)))
 	result = append(result, manifest...)
 	result = append(result, payload...)
-	digest = sha256.Sum256(result[headerSize:])
-	copy(result[len(magic)+1:], digest[:])
+	digest = sha256.Sum256(result)
+	pin.CatalogSHA256 = hex.EncodeToString(digest[:])
 	if _, err := openCatalog(result, pin); err != nil {
 		return nil, fmt.Errorf("verify generated catalog: %w", err)
 	}
 	return result, nil
+}
+
+// CatalogProvenance preserves the reviewed snapshot metadata and updates the
+// digest of the generated archive.
+func CatalogProvenance(catalog []byte) ([]byte, error) {
+	var provenance map[string]json.RawMessage
+	if err := json.Unmarshal(provenanceJSON, &provenance); err != nil {
+		return nil, err
+	}
+	digest := sha256.Sum256(catalog)
+	provenance["catalog_sha256"], _ = json.Marshal(hex.EncodeToString(digest[:]))
+	raw, err := json.MarshalIndent(provenance, "", "  ")
+	return append(raw, '\n'), err
 }
 
 // Decoder offsets give exact ranges in linear time. Searching each raw value

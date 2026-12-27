@@ -67,7 +67,7 @@ func (a *App) executeAPI(ctx context.Context, cmd *Command, opts Options, resolv
 		if selfRevocation && !opts.DryRunClient() {
 			fmt.Fprintln(a.Stderr, "Warning: "+selfRevocationWarning)
 		}
-	} else if cmd.OperationID == "revokeAPIKey" || cmd.OperationID == "createInvoice" && !draftInvoice {
+	} else if cmd.OperationID == "revokeAPIKey" || cmd.OperationID == invoiceCreateOperation && !draftInvoice {
 		if e := a.confirmOperation(cmd, authContext, opts, selfRevocation); e != nil {
 			return nil, e
 		}
@@ -147,8 +147,10 @@ func (a *App) executeAPI(ctx context.Context, cmd *Command, opts Options, resolv
 
 const selfRevocationWarning = "This is the API key Flint is using. Revoking it will stop calls made with this key."
 
+const invoiceCreateOperation = "createInvoice"
+
 func createsUnscheduledInvoiceDraft(cmd *Command, req preparedRequest) bool {
-	return cmd.OperationID == "createInvoice" && req.BodyValue != nil &&
+	return cmd.OperationID == invoiceCreateOperation && req.BodyValue != nil &&
 		req.BodyValue["issue"] == nil && req.BodyValue["scheduled_issue_at"] == nil
 }
 
@@ -214,16 +216,22 @@ func permissionPreview(cmd *Command, authContext AuthContext) map[string]any {
 	if cmd == nil || cmd.OperationID == "" {
 		return map[string]any{"status": "unknown", "reason": "The raw API command has no fixed operation contract."}
 	}
-	if _, ok := openAPIOperationByID(cmd.OperationID); !ok {
+	if _, ok := cmd.operation(); !ok {
 		return map[string]any{"status": "unknown", "reason": "The operation is missing from the embedded public API contract."}
 	}
 	requirement := commandScopeRequirement(cmd)
 	if requirement == nil {
 		return map[string]any{"status": "pass", "missing_scopes": []string{}}
 	}
-	index, err := scopeRequirementIndex()
-	if err != nil {
-		return map[string]any{"status": "unknown", "reason": "The embedded scope metadata could not be read."}
+	var index *opindex.Index
+	if cmd.contract != nil {
+		index = cmd.contract.index
+	} else {
+		var err error
+		index, err = scopeRequirementIndex()
+		if err != nil {
+			return map[string]any{"status": "unknown", "reason": "The embedded scope metadata could not be read."}
+		}
 	}
 	missing := index.MissingScopes(opindex.Entry{ScopeRequirement: requirement}, authContext.Scopes, true)
 	status := "pass"

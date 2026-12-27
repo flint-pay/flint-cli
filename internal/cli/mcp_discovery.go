@@ -760,7 +760,7 @@ func mcpDiscoveryConfirmation(result map[string]any, entry opindex.Entry) {
 // common pagination, money, and execution guidance belongs in instructions.
 func mcpTypedDescription(cmd *Command, entry opindex.Entry) string {
 	text := entry.Description
-	if operation, ok := openAPIOperationByID(cmd.OperationID); ok {
+	if operation, ok := cmd.operation(); ok {
 		text = operation.Description
 	}
 	if local, ok := mcpLocalTools[cmd.CanonicalName]; ok {
