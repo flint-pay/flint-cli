@@ -18,6 +18,7 @@ export function releaseFiles(tag) {
     npm: npmNames.map(target => `npm-packages/flintpay-cli${target === "wrapper" ? "" : `-${target}`}-${version}.tgz`),
     homebrew: ["flint.rb"],
     container: ["container.oci.tar", "container-digest.txt"],
+    mcp: ["server.json"],
   };
 }
 
@@ -57,28 +58,38 @@ export async function createManifest(directory, tag, commit, buildDate, schemaHa
   return { format: 1, tag, commit, build_date: buildDate, schema_hash: schemaHash, files, npm, container: { image: containerImage, digest } };
 }
 
-export function reviewedManifest(bytes, expectedHash, tag, commit) {
-  assert.match(expectedHash ?? "", /^[a-f0-9]{64}$/, "A frozen review manifest SHA-256 is required");
-  assert.equal(sha256(bytes), expectedHash, "Frozen review manifest hash differs");
+export function verifyManifest(bytes, expectedHash, tag, commit) {
+  assert.match(expectedHash ?? "", /^[a-f0-9]{64}$/, "A release manifest SHA-256 is required");
+  assert.equal(sha256(bytes), expectedHash, "Release manifest hash differs");
   const manifest = JSON.parse(bytes);
   assert.equal(manifest.format, 1);
   assert.equal(manifest.tag, tag, "Review applies to another tag");
   assert.equal(manifest.commit, commit, "Review applies to another source commit");
   assert.equal(manifest.container.image, containerImage);
   assert.match(manifest.container.digest, /^sha256:[a-f0-9]{64}$/);
+  const expectedNpm = releaseFiles(tag).npm.map((filename, index) => {
+    const target = npmNames[index];
+    return { filename, name: target === "wrapper" ? "@flintpay/cli" : `@flintpay/cli-${target}` };
+  });
+  assert.deepEqual(manifest.npm.map(({ filename, name }) => ({ filename, name })), expectedNpm);
   assert.deepEqual(Object.keys(manifest.files).sort(), Object.values(releaseFiles(tag)).flat().sort(), "Review must cover every publication artifact");
   for (const digest of Object.values(manifest.files)) assert.match(digest, /^[a-f0-9]{64}$/);
   return manifest;
 }
 
-export async function compareManifest(actual, bytes, expectedHash) {
-  const reviewed = reviewedManifest(bytes, expectedHash, actual.tag, actual.commit);
-  assert.deepEqual(actual, reviewed, "Hosted artifacts differ from the frozen review; stop publication");
+export async function verifyFiles(directory, group, bytes, expectedHash, tag, commit) {
+  const reviewed = verifyManifest(bytes, expectedHash, tag, commit);
+  const groups = releaseFiles(tag);
+  if (group === "all") {
+    for (const name of Object.keys(groups)) await verifyGroup(directory, name, groups[name], reviewed);
+    return reviewed;
+  }
+  const files = Object.hasOwn(groups, group) ? groups[group] : undefined;
+  await verifyGroup(directory, group, files, reviewed);
+  return reviewed;
 }
 
-export async function verifyFiles(directory, group, bytes, expectedHash, tag, commit) {
-  const reviewed = reviewedManifest(bytes, expectedHash, tag, commit);
-  const files = releaseFiles(tag)[group];
+async function verifyGroup(directory, group, files, reviewed) {
   assert.ok(files, `Unknown publication group: ${group}`);
   await verifyInventory(directory, group, files);
   for (const file of files) {
@@ -86,27 +97,36 @@ export async function verifyFiles(directory, group, bytes, expectedHash, tag, co
     assert.equal(actual.sha256, reviewed.files[file], `Reviewed artifact differs: ${file}`);
     if (group === "npm") assert.equal(actual.integrity, reviewed.npm.find(item => item.filename === file)?.integrity, `Reviewed npm integrity differs: ${file}`);
   }
-  return reviewed;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [mode, directory, ...args] = process.argv.slice(2);
   if (mode === "create") {
-    process.stdout.write(`${JSON.stringify(await createManifest(directory, ...args), null, 2)}\n`);
-  } else if (mode === "compare") {
-    const actual = JSON.parse(await readFile(join(directory, "candidate-release.json"), "utf8"));
-    const bytes = process.env.CLI_RELEASE_REVIEW_MANIFEST ?? "";
-    const expectedHash = process.env.CLI_RELEASE_REVIEW_SHA256;
-    await compareManifest(actual, bytes, expectedHash);
-    // Carry the exact externally anchored bytes to publishers. Never read mutable
-    // repository variables again after comparison or repack reviewed payloads.
-    await writeFile(join(directory, "reviewed-release.json"), bytes);
-    if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT, `review_sha256=${expectedHash}\n`);
-    if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `Frozen review matched ${actual.tag} at ${actual.commit}.\n\nManifest SHA-256: ${expectedHash}\n\nContainer digest: ${actual.container.digest}\n`);
+    const manifest = await createManifest(directory, ...args);
+    const bytes = `${JSON.stringify(manifest, null, 2)}\n`;
+    const hash = sha256(bytes);
+    await writeFile(join(directory, "release.json"), bytes, { flag: "wx" });
+    if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT, `manifest_sha256=${hash}\n`);
+    if (process.env.GITHUB_STEP_SUMMARY) {
+      const commitUrl = `https://github.com/flint-pay/flint-cli/commit/${manifest.commit}`;
+      const changelog = `https://github.com/flint-pay/flint-cli/blob/${manifest.commit}/CHANGELOG.md`;
+      await appendFile(process.env.GITHUB_STEP_SUMMARY, [
+        `## Release ${releaseVersion(manifest.tag)}`,
+        "",
+        `Source [${manifest.commit}](${commitUrl}) · [Changelog](${changelog})`,
+        "",
+        `Manifest SHA-256: \`${hash}\``,
+        `OCI manifest: \`${manifest.container.digest}\``,
+        "",
+        "| Artifact | SHA-256 |",
+        "| --- | --- |",
+        ...Object.entries(manifest.files).map(([path, digest]) => `| \`${path}\` | \`${digest}\` |`),
+      ].join("\n") + "\n");
+    }
   } else if (mode === "verify") {
     const [group, expectedHash, tag, commit] = args;
-    await verifyFiles(directory, group, await readFile(join(directory, "reviewed-release.json")), expectedHash, tag, commit);
+    await verifyFiles(directory, group, await readFile(join(directory, "release.json")), expectedHash, tag, commit);
   } else {
-    throw new Error("Expected create, compare, or verify");
+    throw new Error("Expected create or verify");
   }
 }

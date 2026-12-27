@@ -33,17 +33,13 @@ jobs:
     uses: ./.github/workflows/ci.yml
 
   sandbox-listener-e2e:
-    timeout-minutes: 5
-    needs: verify
+    timeout-minutes: 8
+    needs: release
     if: ${{ startsWith(github.ref, 'refs/tags/cli/v') }}
     runs-on: ubuntu-latest
     environment: cli-release-staging-sandbox
     outputs:
       waiver_reason: ${{ steps.waiver.outputs.waived == 'true' && vars.CLI_SANDBOX_WAIVER_REASON || '' }}
-    env:
-      FLINT_API_KEY: ${{ secrets.FLINT_TEST_API_KEY }}
-      FLINT_NO_INPUT: "1"
-      FLINT_BASE_URL: "https://api.staging.withflintpay.com"
     steps:
       - name: Record release-specific sandbox waiver
         id: waiver
@@ -60,36 +56,44 @@ jobs:
       - if: steps.waiver.outputs.waived != 'true'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - if: steps.waiver.outputs.waived != 'true'
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          go-version-file: go.mod
-          cache-dependency-path: go.sum
-      - name: Require protected sandbox credentials
-        if: steps.waiver.outputs.waived != 'true'
-        run: test -n "$FLINT_API_KEY"
+          artifact-ids: ${{ needs.release.outputs.artifact_id }}
+          path: dist
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         if: steps.waiver.outputs.waived != 'true'
         with:
           node-version: "24"
       - name: Exercise listener forwarding and signature verification
         if: steps.waiver.outputs.waived != 'true'
+        env:
+          CLI_VERSION: ${{ needs.release.outputs.cli_version }}
+          MANIFEST_SHA256: ${{ needs.release.outputs.manifest_sha256 }}
+          FLINT_API_KEY: ${{ secrets.FLINT_TEST_API_KEY }}
+          FLINT_NO_INPUT: "1"
+          FLINT_BASE_URL: https://api.staging.withflintpay.com
         run: |
-          go build -trimpath -buildvcs=false -o "$RUNNER_TEMP/flint" ./cmd/flint
+          test -n "$FLINT_API_KEY"
+          node scripts/release-manifest.mjs verify dist archives "$MANIFEST_SHA256" "$GITHUB_REF_NAME" "$GITHUB_SHA"
+          tar -xf "dist/flint_${CLI_VERSION}_linux_amd64.tar.gz" -C "$RUNNER_TEMP" flint
           npm ci --prefix e2e/receiver --ignore-scripts --no-audit --no-fund
-          FLINT_BIN="$RUNNER_TEMP/flint" bash scripts/test-sandbox-listener.sh
+          export FLINT_BIN="$RUNNER_TEMP/flint"
+          log="$RUNNER_TEMP/sandbox-listener.log"
+          if ! bash scripts/test-sandbox-listener.sh 2>&1 | tee "$log"; then
+            # A stream that failed to connect can be retried with a fresh fixture.
+            grep -q '"code":"STREAM_NOT_CONNECTED"' "$log"
+            bash scripts/test-sandbox-listener.sh
+          fi
 
   release:
-    needs: [verify, sandbox-listener-e2e]
-    if: ${{ startsWith(github.ref, 'refs/tags/cli/v') }}
+    needs: verify
     runs-on: ubuntu-latest
     outputs:
-      sandbox_waiver: ${{ needs.sandbox-listener-e2e.outputs.waiver_reason }}
-      build_date: ${{ steps.metadata.outputs.build_date }}
+      artifact_id: ${{ steps.bundle.outputs.artifact-id }}
+      manifest_sha256: ${{ steps.manifest.outputs.manifest_sha256 }}
       cli_version: ${{ steps.metadata.outputs.cli_version }}
-      docker_tags: ${{ steps.metadata.outputs.docker_tags }}
       is_prerelease: ${{ steps.metadata.outputs.is_prerelease }}
       npm_tag: ${{ steps.metadata.outputs.npm_tag }}
-      schema_hash: ${{ steps.metadata.outputs.schema_hash }}
     permissions:
       contents: read
     steps:
@@ -104,8 +108,6 @@ jobs:
         id: metadata
         run: |
           cli_version="$(node scripts/release-version.mjs "$GITHUB_REF_NAME")"
-          # Derive build metadata from the immutable source commit so rerunning
-          # the same release tag produces byte-identical channel artifacts.
           build_date="$(git show -s --format=%cI "$GITHUB_SHA")"
           schema_hash="$(sha256sum internal/spec/openapi.json | awk '{print $1}')"
           {
@@ -113,33 +115,11 @@ jobs:
             echo "CLI_VERSION=$cli_version"
             echo "BUILD_DATE=$build_date"
           } >> "$GITHUB_ENV"
-          {
-            echo "schema_hash=$schema_hash"
-            echo "cli_version=$cli_version"
-            echo "build_date=$build_date"
-          } >> "$GITHUB_OUTPUT"
+          echo "cli_version=$cli_version" >> "$GITHUB_OUTPUT"
           if [[ "$cli_version" == *-* ]]; then
-            {
-              echo "IS_PRERELEASE=true"
-              echo "NPM_TAG=next"
-              echo "DOCKER_TAGS=ghcr.io/flint-pay/flint-cli:v${cli_version}"
-            } >> "$GITHUB_ENV"
-            {
-              echo "is_prerelease=true"
-              echo "npm_tag=next"
-              echo "docker_tags=ghcr.io/flint-pay/flint-cli:v${cli_version}"
-            } >> "$GITHUB_OUTPUT"
+            printf 'is_prerelease=true\nnpm_tag=next\n' >> "$GITHUB_OUTPUT"
           else
-            {
-              echo "IS_PRERELEASE=false"
-              echo "NPM_TAG=latest"
-              echo "DOCKER_TAGS=ghcr.io/flint-pay/flint-cli:v${cli_version},ghcr.io/flint-pay/flint-cli:latest"
-            } >> "$GITHUB_ENV"
-            {
-              echo "is_prerelease=false"
-              echo "npm_tag=latest"
-              echo "docker_tags=ghcr.io/flint-pay/flint-cli:v${cli_version},ghcr.io/flint-pay/flint-cli:latest"
-            } >> "$GITHUB_OUTPUT"
+            printf 'is_prerelease=false\nnpm_tag=latest\n' >> "$GITHUB_OUTPUT"
           fi
       # OSS GoReleaser rejects monorepo-prefixed tags as semantic versions. Snapshot mode builds the artifacts, and the next step publishes the protected tag.
       - uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6
@@ -151,166 +131,74 @@ jobs:
           CLI_VERSION: ${{ env.CLI_VERSION }}
           BUILD_DATE: ${{ env.BUILD_DATE }}
           FLINT_SCHEMA_HASH: ${{ env.FLINT_SCHEMA_HASH }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: flint-cli-release
-          path: |
-            dist/*.tar.gz
-            dist/*.zip
-            dist/checksums.txt
-          if-no-files-found: error
-  channel-preflight:
-    needs: release
-    if: ${{ startsWith(github.ref, 'refs/tags/cli/v') }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "26.7.0"
-          registry-url: https://registry.npmjs.org
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: flint-cli-release
-          path: dist
-      - name: Match the publication npm version
-        run: npm install --global npm@12.0.1
-      - name: Validate every distribution package before publication
-        env:
-          FLINT_CLI_VERSION: ${{ needs.release.outputs.cli_version }}
+      - name: Prepare npm tarballs and Homebrew formula
         run: |
-          (cd dist && sha256sum --check checksums.txt)
+          npm install --global npm@12.0.1
+          (cd dist && sha256sum --check --strict checksums.txt)
+          export FLINT_CLI_VERSION="$CLI_VERSION"
           node scripts/package-npm.mjs
           node scripts/pack-npm.mjs
-          node scripts/render-homebrew-formula.mjs \
-            "$FLINT_CLI_VERSION" \
-            "$GITHUB_REF_NAME" \
-            dist/checksums.txt >dist/flint.rb
-          test -s dist/flint.rb
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: flint-cli-channels
-          path: |
-            dist/npm-packages/*.tgz
-            dist/flint.rb
-            dist/server.json
-          if-no-files-found: error
-
-  container-build:
-    needs: release
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+          node scripts/render-homebrew-formula.mjs "$CLI_VERSION" "$GITHUB_REF_NAME" dist/checksums.txt > dist/flint.rb
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
-      - name: Prepare the OCI export directory
-        run: mkdir -p "$RUNNER_TEMP/container"
-      - name: Build the reviewable container without registry writes
+      - name: Stage the tested archive binaries for the container
+        run: |
+          for arch in amd64 arm64; do
+            mkdir -p "$RUNNER_TEMP/container/$arch"
+            tar -xf "dist/flint_${CLI_VERSION}_linux_${arch}.tar.gz" -C "$RUNNER_TEMP/container/$arch" flint
+          done
+      - name: Export the OCI image without registry writes
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
-          context: .
-          file: Dockerfile
+          context: ${{ runner.temp }}/container
+          file: .github/release.Dockerfile
           platforms: linux/amd64,linux/arm64
           push: false
-          outputs: type=oci,dest=${{ runner.temp }}/container/container.oci.tar
-          tags: ghcr.io/flint-pay/flint-cli:v${{ needs.release.outputs.cli_version }}
+          outputs: type=oci,dest=dist/container.oci.tar
+          tags: ghcr.io/flint-pay/flint-cli:v${{ env.CLI_VERSION }}
+          labels: org.opencontainers.image.version=${{ env.CLI_VERSION }}
           provenance: mode=max
           sbom: true
-          build-args: |
-            VERSION=${{ needs.release.outputs.cli_version }}
-            COMMIT=${{ github.sha }}
-            BUILD_DATE=${{ needs.release.outputs.build_date }}
-            SCHEMA_HASH=${{ needs.release.outputs.schema_hash }}
       - name: Record the exported OCI manifest digest
         run: |
           sudo apt-get update
           sudo apt-get install --yes skopeo
-          skopeo inspect --raw "oci-archive:$RUNNER_TEMP/container/container.oci.tar" > "$RUNNER_TEMP/container/manifest.json"
-          printf 'sha256:%s\n' "$(sha256sum "$RUNNER_TEMP/container/manifest.json" | awk '{print $1}')" > "$RUNNER_TEMP/container/container-digest.txt"
+          skopeo inspect --raw oci-archive:dist/container.oci.tar > "$RUNNER_TEMP/container-manifest.json"
+          printf 'sha256:%s\n' "$(sha256sum "$RUNNER_TEMP/container-manifest.json" | awk '{print $1}')" > dist/container-digest.txt
+      - name: Record release identity and file digests for approval
+        id: manifest
+        run: node scripts/release-manifest.mjs create dist "$GITHUB_REF_NAME" "$GITHUB_SHA" "$BUILD_DATE" "$FLINT_SCHEMA_HASH"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: bundle
         with:
-          name: flint-cli-container
+          name: flint-cli-release-${{ github.run_attempt }}
           path: |
-            ${{ runner.temp }}/container/container.oci.tar
-            ${{ runner.temp }}/container/container-digest.txt
+            dist/*.tar.gz
+            dist/*.zip
+            dist/checksums.txt
+            dist/npm-packages/*.tgz
+            dist/flint.rb
+            dist/server.json
+            dist/container.oci.tar
+            dist/container-digest.txt
+            dist/release.json
           if-no-files-found: error
-
-  frozen-compare:
-    needs: [release, channel-preflight, install-preflight, container-build]
-    runs-on: ubuntu-latest
-    outputs:
-      review_sha256: ${{ steps.compare.outputs.review_sha256 }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: "26.7.0"
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: flint-cli-release
-          path: dist
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: flint-cli-channels
-          path: dist
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: flint-cli-container
-          path: dist
-      - name: Capture the candidate publication manifest
-        run: |
-          node scripts/release-manifest.mjs create dist \
-            "$GITHUB_REF_NAME" "$GITHUB_SHA" \
-            "${{ needs.release.outputs.build_date }}" \
-            "${{ needs.release.outputs.schema_hash }}" > dist/candidate-release.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: flint-cli-candidate-manifest
-          path: dist/candidate-release.json
-          if-no-files-found: error
-          overwrite: true
-      - name: Require the externally frozen review to match every channel
-        id: compare
-        env:
-          CLI_RELEASE_REVIEW_MANIFEST: ${{ vars.CLI_RELEASE_REVIEW_MANIFEST }}
-          CLI_RELEASE_REVIEW_SHA256: ${{ vars.CLI_RELEASE_REVIEW_SHA256 }}
-        run: node scripts/release-manifest.mjs compare dist
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: flint-cli-reviewed-manifest
-          path: dist/reviewed-release.json
-          if-no-files-found: error
-          overwrite: true
-
-  publication-approval:
-    needs: frozen-compare
-    runs-on: ubuntu-latest
-    # Reuse the protected npm environment as the approval barrier for every
-    # publisher. Repository configuration must require maintainer review here.
-    environment: npm
-    steps:
-      - name: Record the approved frozen comparison
-        env:
-          REVIEW_SHA256: ${{ needs.frozen-compare.outputs.review_sha256 }}
-        run: |
-          test -n "$REVIEW_SHA256"
-          printf 'Approved frozen publication manifest SHA-256: %s\n' "$REVIEW_SHA256" >> "$GITHUB_STEP_SUMMARY"
+          compression-level: 0
 
   install-preflight:
     needs: release
     uses: ./.github/workflows/install-checks.yml
     with:
       version: ${{ needs.release.outputs.cli_version }}
-      artifact: flint-cli-release
+      artifact-id: ${{ needs.release.outputs.artifact_id }}
+      manifest-sha256: ${{ needs.release.outputs.manifest_sha256 }}
 
   publish-github:
     # GitHub releases drive CLI update discovery, so npm must be installable
     # before this version becomes visible to existing npm installations.
-    needs: [release, frozen-compare, publication-approval, npm-readiness]
+    needs: [release, sandbox-listener-e2e, npm-readiness]
     if: ${{ startsWith(github.ref, 'refs/tags/cli/v') }}
     runs-on: ubuntu-latest
     permissions:
@@ -324,14 +212,10 @@ jobs:
           node-version: "26.7.0"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: flint-cli-release
-          path: dist
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: flint-cli-reviewed-manifest
+          artifact-ids: ${{ needs.release.outputs.artifact_id }}
           path: dist
       - name: Verify approved GitHub publication bytes
-        run: node scripts/release-manifest.mjs verify dist archives "${{ needs.frozen-compare.outputs.review_sha256 }}" "$GITHUB_REF_NAME" "$GITHUB_SHA"
+        run: node scripts/release-manifest.mjs verify dist archives "${{ needs.release.outputs.manifest_sha256 }}" "$GITHUB_REF_NAME" "$GITHUB_SHA"
       - uses: actions/attest-build-provenance@96b4a1ef7235a096b17240c259729fdd70c83d45 # v2
         with:
           subject-path: |
@@ -341,49 +225,14 @@ jobs:
       - name: Publish or verify GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MANIFEST_SHA256: ${{ needs.release.outputs.manifest_sha256 }}
           CLI_VERSION: ${{ needs.release.outputs.cli_version }}
           IS_PRERELEASE: ${{ needs.release.outputs.is_prerelease }}
-          SANDBOX_WAIVER: ${{ needs.release.outputs.sandbox_waiver }}
-        run: |
-          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            verification_dir="$(mktemp -d)"
-            gh release download "$GITHUB_REF_NAME" \
-              --repo "$GITHUB_REPOSITORY" \
-              --pattern '*.tar.gz' \
-              --pattern '*.zip' \
-              --pattern checksums.txt \
-              --dir "$verification_dir"
-            cmp dist/checksums.txt "$verification_dir/checksums.txt"
-            (cd "$verification_dir" && sha256sum --check checksums.txt)
-            echo "GitHub release already contains the expected verified artifacts"
-            exit 0
-          fi
-          changelog_line="$(awk -v version="$CLI_VERSION" '$1 == "##" && $2 == version { print NR; exit }' CHANGELOG.md)"
-          changelog_url="https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/CHANGELOG.md"
-          if [ -n "$changelog_line" ]; then
-            changelog_url+="?plain=1#L${changelog_line}"
-          fi
-          release_notes="See the [Flint CLI changelog]($changelog_url)."
-          release_flags=()
-          if [ -n "$SANDBOX_WAIVER" ]; then
-            release_notes="$(printf 'Known issue: %s\n\n%s' "$SANDBOX_WAIVER" "$release_notes")"
-          fi
-          if [ "$IS_PRERELEASE" = "true" ]; then
-            release_flags+=(--prerelease)
-          fi
-          gh release create "$GITHUB_REF_NAME" \
-            dist/*.tar.gz \
-            dist/*.zip \
-            dist/checksums.txt \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "Flint CLI ${CLI_VERSION}" \
-            --notes "$release_notes" \
-            --generate-notes \
-            --verify-tag \
-            "${release_flags[@]}"
+          SANDBOX_WAIVER: ${{ needs.sandbox-listener-e2e.outputs.waiver_reason }}
+        run: bash scripts/publish-github.sh dist
 
   homebrew:
-    needs: [release, frozen-compare, publication-approval, npm, docker, publish-github]
+    needs: [release, docker, publish-github]
     if: ${{ needs.release.outputs.is_prerelease == 'false' }}
     runs-on: ubuntu-latest
     permissions:
@@ -395,14 +244,10 @@ jobs:
           node-version: "26.7.0"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: flint-cli-channels
-          path: dist
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: flint-cli-reviewed-manifest
+          artifact-ids: ${{ needs.release.outputs.artifact_id }}
           path: dist
       - name: Verify approved Homebrew formula
-        run: node scripts/release-manifest.mjs verify dist homebrew "${{ needs.frozen-compare.outputs.review_sha256 }}" "$GITHUB_REF_NAME" "$GITHUB_SHA"
+        run: node scripts/release-manifest.mjs verify dist homebrew "${{ needs.release.outputs.manifest_sha256 }}" "$GITHUB_REF_NAME" "$GITHUB_SHA"
       - name: Publish Homebrew formula
         env:
           GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
@@ -412,6 +257,7 @@ jobs:
           gh auth setup-git
           gh repo clone flint-pay/homebrew-tap "$tap_dir"
           mkdir -p "$tap_dir/Formula"
+          bash scripts/check-homebrew-update.sh "$tap_dir" dist/flint.rb
           cp dist/flint.rb "$tap_dir/Formula/flint.rb"
           git -C "$tap_dir" config user.name github-actions[bot]
           git -C "$tap_dir" config user.email 41898282+github-actions[bot]@users.noreply.github.com
@@ -424,7 +270,7 @@ jobs:
           fi
 
   npm:
-    needs: [release, frozen-compare, publication-approval]
+    needs: [release, sandbox-listener-e2e, install-preflight]
     runs-on: ubuntu-latest
     environment: npm
     permissions:
@@ -434,11 +280,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: flint-cli-channels
-          path: dist
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: flint-cli-reviewed-manifest
+          artifact-ids: ${{ needs.release.outputs.artifact_id }}
           path: dist
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -446,10 +288,11 @@ jobs:
           registry-url: https://registry.npmjs.org
       - name: Enable npm trusted publishing
         run: npm install --global npm@12.0.1
-      - name: Publish npm platform packages
-        run: node scripts/publish-npm.mjs dist "${{ needs.frozen-compare.outputs.review_sha256 }}" "$GITHUB_REF_NAME" "$GITHUB_SHA"
+      - name: Publish npm platform packages and wrapper
+        run: node scripts/publish-npm.mjs dist "${{ needs.release.outputs.manifest_sha256 }}" "$GITHUB_REF_NAME" "$GITHUB_SHA"
 
   npm-readiness:
+    timeout-minutes: 35
     needs: [release, npm]
     strategy:
       fail-fast: false
@@ -470,7 +313,7 @@ jobs:
         run: bash scripts/verify-npm-install.sh
 
   docker:
-    needs: [release, frozen-compare, publication-approval]
+    needs: [release, npm-readiness]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -487,17 +330,14 @@ jobs:
           node-version: "26.7.0"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: flint-cli-container
+          artifact-ids: ${{ needs.release.outputs.artifact_id }}
           path: dist
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: flint-cli-reviewed-manifest
-          path: dist
-      - name: Publish or verify the immutable reviewed container
+      - name: Install the OCI registry client
         run: |
           sudo apt-get update
           sudo apt-get install --yes skopeo
-          node scripts/publish-container.mjs dist "${{ needs.frozen-compare.outputs.review_sha256 }}" "$GITHUB_REF_NAME" "$GITHUB_SHA" "$HOME/.docker/config.json"
+      - name: Publish or verify the immutable reviewed container
+        run: node scripts/publish-container.mjs dist "${{ needs.release.outputs.manifest_sha256 }}" "$GITHUB_REF_NAME" "$GITHUB_SHA" "$HOME/.docker/config.json"
 
   verify-published:
     needs: [release, publish-github, npm, docker, homebrew]

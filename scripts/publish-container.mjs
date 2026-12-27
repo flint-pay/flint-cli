@@ -20,7 +20,7 @@ export function registryDigest(result) {
 }
 
 export async function publishContainer({ directory, reviewHash, tag, commit, authfile }, run = spawnSync) {
-  const reviewed = await verifyFiles(directory, "container", await readFile(join(directory, "reviewed-release.json")), reviewHash, tag, commit);
+  const reviewed = await verifyFiles(directory, "container", await readFile(join(directory, "release.json")), reviewHash, tag, commit);
   const digest = reviewed.container.digest;
   const version = releaseVersion(tag);
   const execute = args => run("skopeo", args, { encoding: null });
@@ -44,8 +44,11 @@ export async function publishContainer({ directory, reviewHash, tag, commit, aut
   assert.equal(registryDigest(inspect(destination)), digest, "Published container digest differs from review");
   if (!version.includes("-")) {
     // Stable releases retain latest routing; copy the verified immutable digest.
-    copy(`docker://${containerImage}@${digest}`, `docker://${containerImage}:latest`);
-    assert.equal(registryDigest(inspect(`docker://${containerImage}:latest`)), digest);
+    const latest = `docker://${containerImage}:latest`;
+    if (registryDigest(inspect(latest)) !== digest) {
+      copy(`docker://${containerImage}@${digest}`, latest);
+      assert.equal(registryDigest(inspect(latest)), digest);
+    }
   }
 }
 

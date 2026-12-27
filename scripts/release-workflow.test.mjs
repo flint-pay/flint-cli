@@ -54,45 +54,34 @@ const dependencies = name => {
   return value ? value.replace(/[\[\]]/g, "").split(",").map(item => item.trim()) : [];
 };
 
-test("every channel writer waits for exact frozen comparison and shared approval", () => {
-  const publishers = ["npm", "docker", "publish-github", "homebrew"];
-  for (const publisher of publishers) {
-    assert.ok(dependencies(publisher).includes("frozen-compare"), `${publisher} must compare reviewed bytes`);
-    assert.ok(dependencies(publisher).includes("publication-approval"), `${publisher} must wait for approval`);
-    assert.doesNotMatch(jobs.get(publisher), /always\(\)|!cancelled\(\)/, "A failed gate cannot be bypassed by a publishing condition");
-    assert.match(jobs.get(publisher), /flint-cli-reviewed-manifest/);
+test("npm is the single approval and every publisher depends on it", () => {
+  const prerequisites = name => new Set(dependencies(name).flatMap(dep => [dep, ...prerequisites(dep)]));
+  assert.deepEqual([...jobs.keys()].filter(name => /^    environment: npm$/m.test(jobs.get(name))), ["npm"]);
+  assert.deepEqual(dependencies("npm"), ["release", "sandbox-listener-e2e", "install-preflight"]);
+  assert.ok(prerequisites("npm").has("verify"));
+  for (const publisher of ["docker", "publish-github", "homebrew"]) {
+    assert.ok(prerequisites(publisher).has("npm"));
+    assert.doesNotMatch(jobs.get(publisher), /always\(\)|!cancelled\(\)/);
   }
-  assert.deepEqual(dependencies("publication-approval"), ["frozen-compare"]);
-  assert.match(jobs.get("publication-approval"), /^    environment: npm$/m);
-  assert.deepEqual(dependencies("frozen-compare").sort(), ["release", "channel-preflight", "install-preflight", "container-build"].sort());
-  assert.match(jobs.get("frozen-compare"), /CLI_RELEASE_REVIEW_MANIFEST: \$\{\{ vars\.CLI_RELEASE_REVIEW_MANIFEST \}\}/);
-  assert.match(jobs.get("frozen-compare"), /CLI_RELEASE_REVIEW_SHA256: \$\{\{ vars\.CLI_RELEASE_REVIEW_SHA256 \}\}/);
-  assert.match(jobs.get("frozen-compare"), /scripts\/release-manifest\.mjs compare dist/);
+  assert.doesNotMatch(workflow, /CLI_RELEASE_REVIEW_|overwrite: true/);
 });
 
-test("preapproval preparation cannot publish and publishers consume frozen files", () => {
-  for (const preparer of ["release", "channel-preflight", "container-build", "frozen-compare", "publication-approval"]) {
-    assert.doesNotMatch(jobs.get(preparer), /(?:contents|packages|attestations): write|push: true|npm publish|gh release create|git .*push/);
+test("install checks and publishers use the same immutable release artifact", () => {
+  for (const name of ["sandbox-listener-e2e", "install-preflight", "npm", "docker", "publish-github", "homebrew"]) {
+    const job = jobs.get(name);
+    assert.match(job, /artifact-ids?: \$\{\{ needs\.release\.outputs\.artifact_id \}\}/);
+    assert.match(job, /needs\.release\.outputs\.manifest_sha256/);
+    assert.doesNotMatch(job, /build-push-action|go build|npm pack|scripts\/package-npm/);
   }
-  assert.match(jobs.get("container-build"), /push: false/);
-  assert.match(jobs.get("container-build"), /outputs: type=oci,/);
-  assert.match(jobs.get("container-build"), /provenance: mode=max/);
-  assert.match(jobs.get("container-build"), /sbom: true/);
-  assert.doesNotMatch(jobs.get("docker"), /build-push-action|push: true/);
-  assert.match(jobs.get("docker"), /scripts\/publish-container\.mjs/);
-  assert.doesNotMatch(jobs.get("npm"), /scripts\/package-npm\.mjs|npm pack/);
-  assert.match(jobs.get("npm"), /scripts\/publish-npm\.mjs/);
+  const release = jobs.get("release");
+  assert.doesNotMatch(release, /(?:contents|packages|attestations): write|push: true/);
+  assert.match(release, /name: flint-cli-release-\$\{\{ github.run_attempt \}\}/);
+  assert.match(release, /outputs: type=oci,/);
+  assert.match(release, /provenance: mode=max/);
+  assert.match(release, /sbom: true/);
+  assert.match(release, /dist\/server\.json/);
   assert.match(jobs.get("publish-github"), /release-manifest\.mjs verify dist archives/);
   assert.match(jobs.get("homebrew"), /release-manifest\.mjs verify dist homebrew/);
-  assert.match(jobs.get("homebrew"), /cp dist\/flint\.rb/);
   assert.match(jobs.get("homebrew"), /is_prerelease == 'false'/);
-  assert.ok(dependencies("verify-published").includes("docker"));
   assert.match(jobs.get("verify-published"), /needs\.docker\.result == 'success'/);
-});
-
-test("channel preparation keeps the MCP registry manifest stamped with the release version", () => {
-  const preflight = jobs.get("channel-preflight");
-  assert.match(preflight, /FLINT_CLI_VERSION: \$\{\{ needs\.release\.outputs\.cli_version \}\}/);
-  assert.match(preflight, /node scripts\/package-npm\.mjs/, "package-npm.mjs writes dist/server.json");
-  assert.match(preflight, /name: flint-cli-channels\n\s+path: \|\n(?:\s+dist\/\S+\n)*\s+dist\/server\.json\n/);
 });

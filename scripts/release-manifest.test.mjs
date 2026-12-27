@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { compareManifest, createManifest, releaseFiles, reviewedManifest, verifyFiles } from "./release-manifest.mjs";
+import { createManifest, releaseFiles, verifyManifest, verifyFiles } from "./release-manifest.mjs";
 import { publishContainer, registryDigest } from "./publish-container.mjs";
 import { publishNpm } from "./publish-npm.mjs";
 
@@ -25,23 +25,22 @@ async function fixture(t, tag = "cli/v0.0.0-test.1") {
   }
   const manifest = await createManifest(directory, tag, commit, date, schema);
   const bytes = `${JSON.stringify(manifest, null, 2)}\n`;
-  await writeFile(join(directory, "reviewed-release.json"), bytes);
+  await writeFile(join(directory, "release.json"), bytes);
   return { directory, tag, commit, reviewHash: hash(bytes), authfile: "/synthetic/auth.json", manifest, bytes };
 }
 
-test("frozen comparison requires an external anchor and exact source identity", async t => {
+test("the manifest requires the recorded hash and exact source identity", async t => {
   const f = await fixture(t);
-  await compareManifest(f.manifest, f.bytes, f.reviewHash);
+  verifyManifest(f.bytes, f.reviewHash, f.tag, commit);
   for (const anchor of [undefined, "", "0".repeat(64)]) {
-    await assert.rejects(compareManifest(f.manifest, f.bytes, anchor));
+    assert.throws(() => verifyManifest(f.bytes, anchor, f.tag, commit));
   }
-  for (const change of [{ tag: "cli/v0.0.0-test.2" }, { commit: "c".repeat(40) }, { build_date: "2026-10-07T12:00:00Z" }, { schema_hash: "c".repeat(64) }, { container: { ...f.manifest.container, digest: `sha256:${"c".repeat(64)}` } }]) {
-    await assert.rejects(compareManifest({ ...f.manifest, ...change }, f.bytes, f.reviewHash));
-  }
+  assert.throws(() => verifyManifest(f.bytes, f.reviewHash, "cli/v0.0.0-test.2", commit), /another tag/);
+  assert.throws(() => verifyManifest(f.bytes, f.reviewHash, f.tag, "c".repeat(40)), /another source commit/);
   const omitted = structuredClone(f.manifest);
   delete omitted.files["container.oci.tar"];
   const bytes = JSON.stringify(omitted);
-  assert.throws(() => reviewedManifest(bytes, hash(bytes), f.tag, commit), /every publication artifact/);
+  assert.throws(() => verifyManifest(bytes, hash(bytes), f.tag, commit), /every publication artifact/);
 });
 
 test("every archive, checksum, npm tarball, formula, and OCI byte is gated", async t => {
@@ -51,10 +50,7 @@ test("every archive, checksum, npm tarball, formula, and OCI byte is gated", asy
       const path = join(f.directory, file), original = await readFile(path);
       await writeFile(path, Buffer.concat([original, Buffer.from("changed")]));
       await assert.rejects(verifyFiles(f.directory, group, f.bytes, f.reviewHash, f.tag, commit), /artifact differs/);
-      if (file !== "container-digest.txt") {
-        const changed = await createManifest(f.directory, f.tag, commit, date, schema);
-        await assert.rejects(compareManifest(changed, f.bytes, f.reviewHash), /differ from the frozen review/);
-      }
+      await assert.rejects(verifyFiles(f.directory, "all", f.bytes, f.reviewHash, f.tag, commit), /artifact differs/);
       await writeFile(path, original);
     }
     await verifyFiles(f.directory, group, f.bytes, f.reviewHash, f.tag, commit);
@@ -79,19 +75,20 @@ test("unreviewed archives, missing artifacts, and symlink payloads stop comparis
   await assert.rejects(createManifest(f.directory, f.tag, commit, date, schema), /regular artifact/);
 });
 
-test("comparison CLI fails closed and carries the exact reviewed manifest to publishers", async t => {
+test("manifest creation records the written bytes and shows the approver their digests", async t => {
   const f = await fixture(t);
-  await writeFile(join(f.directory, "candidate-release.json"), f.bytes);
-  await rm(join(f.directory, "reviewed-release.json"));
-  const run = env => spawnSync(process.execPath, [new URL("./release-manifest.mjs", import.meta.url).pathname, "compare", f.directory], {
-    encoding: "utf8", env: { ...process.env, GITHUB_OUTPUT: join(f.directory, "outputs"), GITHUB_STEP_SUMMARY: join(f.directory, "summary"), CLI_RELEASE_REVIEW_MANIFEST: "", CLI_RELEASE_REVIEW_SHA256: "", ...env },
+  await rm(join(f.directory, "release.json"));
+  const result = spawnSync(process.execPath, [new URL("./release-manifest.mjs", import.meta.url).pathname,
+    "create", f.directory, f.tag, commit, date, schema], {
+    encoding: "utf8", env: { ...process.env, GITHUB_OUTPUT: join(f.directory, "outputs"), GITHUB_STEP_SUMMARY: join(f.directory, "summary") },
   });
-  assert.notEqual(run({}).status, 0);
-  await assert.rejects(readFile(join(f.directory, "reviewed-release.json")), { code: "ENOENT" });
-  const result = run({ CLI_RELEASE_REVIEW_MANIFEST: f.bytes, CLI_RELEASE_REVIEW_SHA256: f.reviewHash });
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(await readFile(join(f.directory, "reviewed-release.json"), "utf8"), f.bytes);
-  assert.equal(await readFile(join(f.directory, "outputs"), "utf8"), `review_sha256=${f.reviewHash}\n`);
+  assert.equal(await readFile(join(f.directory, "release.json"), "utf8"), f.bytes);
+  assert.equal(await readFile(join(f.directory, "outputs"), "utf8"), `manifest_sha256=${f.reviewHash}\n`);
+  const summary = await readFile(join(f.directory, "summary"), "utf8");
+  for (const value of ["CHANGELOG.md", commit, f.reviewHash, digest, ...Object.values(f.manifest.files)]) {
+    assert.ok(summary.includes(value), `Missing approval detail ${value}`);
+  }
 });
 
 test("container registry failures establish absence only with explicit not-found errors", () => {
@@ -141,8 +138,14 @@ test("container retries verify existing version digests without overwriting vers
 test("container publication verifies its exported and final digest and preserves stable latest routing", async t => {
   const f = await fixture(t, "cli/v0.0.0");
   const copies = [];
+  let updatedLatest = false;
   await publishContainer(f, (command, args) => {
-    if (args[0] === "copy") { copies.push(args); return { status: 0 }; }
+    if (args[0] === "copy") {
+      copies.push(args);
+      updatedLatest = true;
+      return { status: 0 };
+    }
+    if (args.at(-1).endsWith(":latest") && !updatedLatest) return { status: 1, stderr: "manifest unknown" };
     return { status: 0, stdout: raw };
   });
   assert.equal(copies.length, 1, "An existing version is immutable; only stable latest is copied");
@@ -188,6 +191,27 @@ test("publisher byte checks reject changes before any registry read or write", a
   const run = () => assert.fail("A changed reviewed payload cannot reach a registry");
   await writeFile(join(f.directory, "container.oci.tar"), "changed");
   await assert.rejects(publishContainer(f, run), /artifact differs/);
+  await assert.rejects(publishNpm(f, run), /artifact differs/);
+  await writeFile(join(f.directory, "container.oci.tar"), "synthetic container.oci.tar\n");
   await writeFile(join(f.directory, f.manifest.npm[0].filename), "changed");
   await assert.rejects(publishNpm(f, run), /artifact differs/);
+});
+
+test("an ambiguous npm failure is reconciled by readback without another write", async t => {
+  const f = await fixture(t);
+  const wrapper = f.manifest.npm.at(-1);
+  let writes = 0;
+  let wrapperReads = 0;
+  const run = (command, args) => {
+    if (args[0] === "publish") {
+      writes++;
+      assert.equal(args[1], join(f.directory, wrapper.filename));
+      return { status: 1 };
+    }
+    const item = f.manifest.npm.find(({ name }) => args[1].startsWith(`${name}@`));
+    if (item === wrapper && ++wrapperReads <= 2) return { status: 1, stdout: '{"error":{"code":"E404"}}' };
+    return { status: 0, stdout: JSON.stringify([item.integrity]) };
+  };
+  await publishNpm(f, run, async () => {});
+  assert.equal(writes, 1);
 });

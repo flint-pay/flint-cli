@@ -2,30 +2,51 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
-import { npmNames, verifyFiles } from "./release-manifest.mjs";
+import { verifyFiles } from "./release-manifest.mjs";
 import { releaseVersion } from "./release-version.mjs";
 
-export async function publishNpm({ directory, reviewHash, tag, commit }, run = spawnSync) {
-  const reviewed = await verifyFiles(directory, "npm", await readFile(join(directory, "reviewed-release.json")), reviewHash, tag, commit);
+const registryOptions = ["--prefer-online", "--fetch-retries=0", "--fetch-timeout=15000"];
+
+function publishedIntegrity(run, name, version) {
+  const result = run("npm", ["view", `${name}@${version}`, "dist.integrity", "--json", ...registryOptions], { encoding: "utf8" });
+  if (result.error) throw result.error;
+  let metadata;
+  try { metadata = JSON.parse(result.stdout); } catch { throw new Error(`Cannot establish npm version state for ${name}`); }
+  if (result.status === 0) {
+    // npm 12 wraps a single version's field in an array.
+    const value = Array.isArray(metadata) && metadata.length === 1 ? metadata[0] : metadata;
+    assert.equal(typeof value, "string", `Cannot establish npm integrity for ${name}@${version}`);
+    return value;
+  }
+  assert.ok(result.status !== null && metadata?.error?.code === "E404", `Cannot establish npm version state for ${name}: ${metadata?.error?.code}`);
+  return null;
+}
+
+export async function publishNpm({ directory, reviewHash, tag, commit }, run = spawnSync, wait = delay) {
+  const reviewed = await verifyFiles(directory, "all", await readFile(join(directory, "release.json")), reviewHash, tag, commit);
   const version = releaseVersion(tag);
-  for (const target of npmNames) {
-    const name = target === "wrapper" ? "@flintpay/cli" : `@flintpay/cli-${target}`;
-    const artifact = reviewed.npm.find(item => item.name === name);
-    assert.ok(artifact, `Missing reviewed package ${name}`);
-    const result = run("npm", ["view", `${name}@${version}`, "dist.integrity", "--json"], { encoding: "utf8" });
+  const channel = version.includes("-") ? "next" : "latest";
+  const check = ({ name, integrity }) => {
+    const actual = publishedIntegrity(run, name, version);
+    if (actual === null) return false;
+    assert.equal(actual, integrity, `Published ${name}@${version} differs from review`);
+    return true;
+  };
+  // Check every package before the first write. Platforms precede the wrapper.
+  const missing = reviewed.npm.filter(artifact => !check(artifact));
+  for (const artifact of missing) {
+    const result = run("npm", ["publish", join(directory, artifact.filename), "--ignore-scripts", "--access", "public", "--provenance", ...registryOptions, "--tag", channel], { stdio: "inherit" });
     if (result.error) throw result.error;
-    let metadata;
-    try { metadata = JSON.parse(result.stdout); } catch { throw new Error(`Cannot establish npm version state for ${name}`); }
-    if (result.status === 0) {
-      // npm 12 wraps a single version's field in an array; older npm returns the value.
-      const integrity = Array.isArray(metadata) && metadata.length === 1 ? metadata[0] : metadata;
-      assert.equal(integrity, artifact.integrity, `Published ${name}@${version} differs from review`);
-    } else {
-      assert.ok(result.status !== null && metadata?.error?.code === "E404", `Cannot establish npm version state for ${name}: ${metadata?.error?.code ?? result.error?.message}`);
-      const published = run("npm", ["publish", join(directory, artifact.filename), "--ignore-scripts", "--access", "public", "--provenance", "--tag", version.includes("-") ? "next" : "latest"], { stdio: "inherit" });
-      if (published.error) throw published.error;
-      assert.equal(published.status, 0, `npm publication failed for ${name}`);
+    if (result.status === 0) continue;
+
+    // A failed client or an already-staged response can follow a successful
+    // upload. Wait for its immutable integrity to become public before failing.
+    for (let attempt = 0; attempt < 6; attempt++) {
+      if (attempt > 0) await wait(20_000);
+      if (check(artifact)) break;
+      if (attempt === 5) throw new Error(`npm publication failed for ${artifact.name}; integrity did not become visible`);
     }
   }
 }
