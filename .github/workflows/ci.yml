@@ -42,14 +42,25 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Set reproducible build metadata
+        shell: bash
         run: |
-          echo "BUILD_DATE=$(git show -s --format=%cI HEAD)" >> "$GITHUB_ENV"
-          echo "FLINT_SCHEMA_HASH=$(sha256sum internal/spec/openapi.json | awk '{print $1}')" >> "$GITHUB_ENV"
+          build_date="$(git show -s --format=%cI HEAD)"
+          schema_hash="$(sha256sum internal/spec/openapi.json | awk '{print $1}')"
+          printf 'BUILD_DATE=%s\nFLINT_SCHEMA_HASH=%s\n' "$build_date" "$schema_hash" >> "$GITHUB_ENV"
       - uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6
         with:
           distribution: goreleaser
           version: v2.17.0
           args: release --snapshot --clean
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "26.7.0"
+      - name: Prepare npm tarballs and Homebrew formula
+        env:
+          FLINT_CLI_VERSION: ${{ env.CLI_VERSION }}
+        run: |
+          npm install --global npm@12.0.1
+          bash scripts/prepare-release-packages.sh "cli/v$FLINT_CLI_VERSION"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: cli-install-snapshot
@@ -57,6 +68,9 @@ jobs:
             dist/*.tar.gz
             dist/*.zip
             dist/checksums.txt
+            dist/npm-packages/*.tgz
+            dist/flint.rb
+            dist/server.json
           if-no-files-found: error
 
   installation:

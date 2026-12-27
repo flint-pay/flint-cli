@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { releaseVersion } from "./release-version.mjs";
-import { singlePackResult } from "./npm-pack-result.mjs";
+import { npmNames, releaseFiles } from "./release-manifest.mjs";
 
 // Keep version checks out of the shared OS keyring.
 process.env.FLINT_API_KEY = "flint_test_xxx";
@@ -38,20 +38,18 @@ try {
   assert.equal(createHash("sha256").update(readFileSync(join(dist, archive))).digest("hex"), expected);
   const extracted = join(temp, "archive");
   mkdirSync(extracted);
-  run("tar", ["-xf", join(dist, archive), "-C", extracted]);
+  // Windows' built-in bsdtar reads ZIPs. A relative archive path avoids
+  // drive letters being mistaken for remote archive syntax by GNU tar.
+  const tar = os === "windows" ? join(process.env.SystemRoot, "System32", "tar.exe") : "tar";
+  run(tar, ["-xf", archive, "-C", extracted], { cwd: dist });
   checkVersion(join(extracted, binary));
 
   // Install real tarballs in a clean consumer, without registry access or scripts.
-  run(process.execPath, [join(root, "scripts/package-npm.mjs")]);
   const serverManifest = JSON.parse(readFileSync(join(dist, "server.json"), "utf8"));
   assert.equal(serverManifest.version, version);
   assert.deepEqual(serverManifest.packages.map(entry => entry.version), [version]);
-  const packs = join(temp, "packs");
-  mkdirSync(packs);
-  const tarballs = [target, "wrapper"].map(name => {
-    const packed = singlePackResult(npm(["pack", join(dist, "npm", name), "--pack-destination", packs, "--json"]));
-    return join(packs, packed.filename);
-  });
+  const packages = releaseFiles(`cli/v${version}`).npm;
+  const tarballs = [target, "wrapper"].map(name => join(dist, packages[npmNames.indexOf(name)]));
   const consumer = join(temp, "consumer");
   mkdirSync(consumer);
   writeFileSync(join(consumer, "package.json"), '{"private":true}');

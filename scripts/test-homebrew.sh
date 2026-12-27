@@ -21,10 +21,8 @@ cleanup() {
 }
 trap cleanup EXIT
 tap_dir="$(brew --repository "$tap")"
-node "$root/scripts/render-homebrew-formula.mjs" \
-  "$FLINT_CLI_VERSION" "cli/v$FLINT_CLI_VERSION" "$root/dist/checksums.txt" > "$tap_dir/Formula/flint.rb"
-# Point the generated formula at the exact local artifacts before publication.
-# Its platform selection, checksums, installation and test block stay intact.
+cp "$root/dist/flint.rb" "$tap_dir/Formula/flint.rb"
+# Substitute local URLs in a copy of the publication formula.
 node --input-type=module - "$tap_dir/Formula/flint.rb" "$root/dist" <<'JS'
 import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
