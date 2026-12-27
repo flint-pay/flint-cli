@@ -5,6 +5,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { containerImage, verifyFiles } from "./release-manifest.mjs";
+import { requireLatestReleaseTag } from "./check-release-tag.mjs";
 import { releaseVersion } from "./release-version.mjs";
 
 // Only explicit registry not-found responses establish absence. Authentication,
@@ -20,12 +21,13 @@ export function registryDigest(result) {
 }
 
 export async function publishContainer({ directory, reviewHash, tag, commit, authfile }, run = spawnSync) {
-  const reviewed = await verifyFiles(directory, "container", await readFile(join(directory, "reviewed-release.json")), reviewHash, tag, commit);
+  const reviewed = await verifyFiles(directory, "container", await readFile(join(directory, "release.json")), reviewHash, tag, commit);
   const digest = reviewed.container.digest;
   const version = releaseVersion(tag);
   const execute = args => run("skopeo", args, { encoding: null });
   const inspect = reference => execute(["inspect", "--raw", "--authfile", authfile, reference]);
   const copy = (source, destination) => {
+    requireLatestReleaseTag(tag, run);
     const result = execute(["copy", "--all", "--preserve-digests", "--authfile", authfile, source, destination]);
     if (result.error) throw result.error;
     assert.equal(result.status, 0, result.error?.message ?? result.stderr?.toString());
@@ -44,8 +46,11 @@ export async function publishContainer({ directory, reviewHash, tag, commit, aut
   assert.equal(registryDigest(inspect(destination)), digest, "Published container digest differs from review");
   if (!version.includes("-")) {
     // Stable releases retain latest routing; copy the verified immutable digest.
-    copy(`docker://${containerImage}@${digest}`, `docker://${containerImage}:latest`);
-    assert.equal(registryDigest(inspect(`docker://${containerImage}:latest`)), digest);
+    const latest = `docker://${containerImage}:latest`;
+    if (registryDigest(inspect(latest)) !== digest) {
+      copy(`docker://${containerImage}@${digest}`, latest);
+      assert.equal(registryDigest(inspect(latest)), digest);
+    }
   }
 }
 
