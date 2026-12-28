@@ -1427,7 +1427,7 @@ func exhaustiveRemoteInvocation(command *Command) []string {
 	if command.Mutation || command.Destructive {
 		argv = append(argv, "--confirm")
 	}
-	if strings.HasPrefix(command.CanonicalName, "sandboxes.") || exhaustiveSessionCredential(command) != "" || command.OperationID == "refreshCustomerSession" {
+	if strings.HasPrefix(command.CanonicalName, "sandboxes.") || exhaustiveSessionCredential(command) != "" || keylessResourceAccess(command.OperationID) {
 		argv = append(argv, "--live")
 	}
 	return argv

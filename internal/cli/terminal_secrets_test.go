@@ -153,10 +153,6 @@ func TestTerminalSecretsDestinationSafety(t *testing.T) {
 	destinations := []string{file, filepath.Join(dir, "missing", "result.json")}
 	if err := os.Symlink(file, filepath.Join(dir, "link")); err == nil {
 		destinations = append(destinations, filepath.Join(dir, "link"))
-		if err := os.Symlink(dir, filepath.Join(dir, "folder")); err != nil {
-			t.Fatal(err)
-		}
-		destinations = append(destinations, filepath.Join(dir, "folder", "new"))
 	}
 	for _, path := range destinations {
 		if exit := app.Run(keyArgs("--secrets-file", path)); exit != ExitAuth {
@@ -369,5 +365,187 @@ func TestTerminalSecretRefusalRemovesReservation(t *testing.T) {
 	}
 	if _, err := os.Lstat(path); !os.IsNotExist(err) {
 		t.Errorf("refused request left a file: %v", err)
+	}
+}
+
+func TestTerminalSecretHandoffInCI(t *testing.T) {
+	for _, name := range []string{"CI", "FLINT_CLI_CONTAINER"} {
+		t.Run(name, func(t *testing.T) {
+			calls := 0
+			app, out, stderr := secretTestApp(t, func(*http.Request) *http.Response {
+				calls++
+				return outcomeResponse(200, "req_demo", `{"data":{"demo_session_id":"demo_fixture","api_key":{"secret_key":"`+issuedKey+`"}}}`)
+			})
+			t.Setenv(name, "true")
+			args := []string{"demo-sessions", "create"}
+			if exit := app.Run(args); exit != ExitAuth || calls != 0 || !strings.Contains(stderr.String(), "--secrets-file") || !strings.Contains(stderr.String(), "--reveal") {
+				t.Fatalf("default exit=%d calls=%d %s", exit, calls, stderr)
+			}
+			path := filepath.Join(t.TempDir(), "demo.json")
+			if exit := app.Run(append(args, "--secrets-file", path)); exit != 0 || calls != 1 || strings.Contains(out.String()+stderr.String(), issuedKey) {
+				t.Fatalf("explicit exit=%d calls=%d %s", exit, calls, stderr)
+			}
+			if raw, err := os.ReadFile(path); err != nil || !bytes.Contains(raw, []byte(issuedKey)) {
+				t.Fatalf("missing demo key: %v", err)
+			}
+			if exit := app.Run(append(args, "--reveal")); exit != 0 || calls != 2 || !strings.Contains(out.String(), issuedKey) {
+				t.Fatalf("reveal exit=%d calls=%d %s", exit, calls, stderr)
+			}
+		})
+	}
+}
+
+func TestTerminalSecretLinkedConfig(t *testing.T) {
+	app, _, stderr := secretTestApp(t, func(*http.Request) *http.Response { return outcomeResponse(200, "req_key", keyReply) })
+	home := t.TempDir()
+	app.ConfigDir = filepath.Join(home, "linked")
+	if err := os.Symlink(t.TempDir(), app.ConfigDir); err != nil {
+		t.Skip("symlinks unavailable")
+	}
+	if exit := app.Run(keyArgs()); exit != 0 || !strings.Contains(stderr.String(), "saved secrets") {
+		t.Fatalf("linked config: %d %s", exit, stderr)
+	}
+	app.ConfigDir = t.TempDir()
+	if err := os.Symlink(t.TempDir(), filepath.Join(app.ConfigDir, "secrets")); err != nil {
+		t.Fatal(err)
+	}
+	if exit := app.Run(keyArgs()); exit != ExitAuth {
+		t.Errorf("linked secret directory exit=%d", exit)
+	}
+}
+
+func TestTerminalSecretConditionalIssuance(t *testing.T) {
+	const card = "gc_fixture_card"
+	refund := `{"data":{"refund_id":"ref_fixture","tender_allocations":[{"gift_card_id":"` + card + `"}]`
+	body := refund + "}}"
+	app, out, stderr := secretTestApp(t, func(*http.Request) *http.Response { return outcomeResponse(200, "req_refund", body) })
+	// An ordinary file blocks creation of the automatic directory on every OS.
+	if err := os.WriteFile(filepath.Join(app.ConfigDir, "secrets"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"refunds", "create", "--order-id", "ord_fixture", "--refund-type", "full", "--confirm", "--idempotency-key", "refund-fixture", "--field", "tender_allocations.0.gift_card_id"}
+	if exit := app.Run(args); exit != 0 || out.String() != card+"\n" || stderr.Len() != 0 {
+		t.Fatalf("no code: %d %s %s", exit, out, stderr)
+	}
+	out.Reset()
+	body = refund + `,"gift_card_codes":[{"gift_card_id":"` + card + `","code":"private-fixture"}]}}`
+	if exit := app.Run(args); exit != 0 || out.String() != card+"\n" || !strings.Contains(stderr.String(), "private-fixture") || !strings.Contains(stderr.String(), "could not save") {
+		t.Fatalf("conditional code: %d %s %s", exit, out, stderr)
+	}
+}
+
+func TestTerminalSecretReadDoesNotReserve(t *testing.T) {
+	app, out, stderr := secretTestApp(t, func(*http.Request) *http.Response {
+		return outcomeResponse(200, "req_read", `{"data":[{"tax_calculation_callback_id":"tcb_fixture","secret":"read-fixture"}]}`)
+	})
+	t.Setenv("CI", "true")
+	for _, flags := range [][]string{nil, {"--secrets-file", filepath.Join(t.TempDir(), "missing", "never.json")}} {
+		exit, body := runJSON(t, app, out, append([]string{"tax-calculation-callbacks", "list"}, flags...)...)
+		if exit != 0 || lookupPathValue(body, "data.0.secret") != mcpRedacted || stderr.Len() != 0 {
+			t.Fatalf("read exit=%d %s %s", exit, out, stderr)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(app.ConfigDir, "secrets")); !os.IsNotExist(err) {
+		t.Error("read reserved a file")
+	}
+}
+
+func TestTerminalSecretUnknownRawWrite(t *testing.T) {
+	app, out, stderr := secretTestApp(t, func(r *http.Request) *http.Response {
+		if r.URL.Query().Get("token") != "private-query" {
+			t.Error("query not sent")
+		}
+		return outcomeResponse(200, "req_raw", `{"data":{"signing_secret":"hidden-fixture","refresh_token":"refresh-fixture"}}`)
+	})
+	args := []string{"api", "POST", "/v1/new-route?token=private-query", "--confirm", "--debug", "-o", "json"}
+	if exit := app.Run(args); exit != 0 || strings.Contains(out.String()+stderr.String(), "private-query") || strings.Contains(out.String()+stderr.String(), "hidden-fixture") || strings.Count(out.String(), mcpRedacted) != 2 {
+		t.Fatalf("raw exit=%d %s %s", exit, out, stderr)
+	}
+	files, _ := filepath.Glob(filepath.Join(app.ConfigDir, "secrets", "*.json"))
+	if len(files) != 1 || !strings.Contains(stderr.String(), files[0]) {
+		t.Fatalf("missing saved path: %s", stderr)
+	}
+	if b, err := os.ReadFile(files[0]); err != nil || !bytes.Contains(b, []byte("hidden-fixture")) || !bytes.Contains(b, []byte("refresh-fixture")) {
+		t.Error("missing raw credentials")
+	}
+	app.ConfigDir = t.TempDir()
+	if err := os.WriteFile(filepath.Join(app.ConfigDir, "secrets"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if exit := app.Run(args); exit != 0 || !strings.Contains(stderr.String(), "hidden-fixture") || !strings.Contains(stderr.String(), "refresh-fixture") {
+		t.Fatalf("missing emergency values: %d %s", exit, stderr)
+	}
+}
+
+func TestTerminalSecretAppliedWriteErrors(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "new.json")
+	app, out, stderr := secretTestApp(t, func(*http.Request) *http.Response {
+		// Move the directory entry after reservation. The open descriptor
+		// alone cannot deliver the file at the requested path.
+		if err := os.Rename(path, path+".moved"); err != nil {
+			t.Skip("cannot move open file on this platform")
+		}
+		return outcomeResponse(200, "req_key", keyReply)
+	})
+	if exit := app.Run(keyArgs("--secrets-file", path)); exit == 0 || exit == ExitUsage || !strings.Contains(stderr.String(), "request succeeded") || !strings.Contains(stderr.String(), "Do not send it again") || !strings.Contains(stderr.String(), issuedKey) {
+		t.Fatalf("write exit=%d %s %s", exit, out, stderr)
+	}
+}
+
+func TestTerminalSecretAppliedWriteField(t *testing.T) {
+	app, out, stderr := secretTestApp(t, func(*http.Request) *http.Response {
+		return outcomeResponse(200, "req_key", `{"data":{"api_key_id":"key_fixture","name":"whsec_synthetic_credential"}}`)
+	})
+	if exit := app.Run(keyArgs("--field", "name")); exit == 0 || exit == ExitUsage || out.Len() != 0 || !strings.Contains(stderr.String(), "request succeeded") {
+		t.Fatalf("field exit=%d %s %s", exit, out, stderr)
+	}
+}
+
+func TestTerminalSecretSigningCommand(t *testing.T) {
+	app, out, stderr := secretTestApp(t, func(*http.Request) *http.Response {
+		return outcomeResponse(200, "req_sign", `{"data":{"body":"signed-fixture","headers":{"Authorization":"private-fixture"},"future_token":"hidden-fixture"}}`)
+	})
+	args := []string{"webhook-endpoints", "sign-delivery", "whep_fixture", "--webhook-event-id", "whev_fixture"}
+	if exit, body := runJSON(t, app, out, args...); exit != 0 || lookupPathValue(body, "data.body") != "signed-fixture" || lookupPathValue(body, "data.headers.Authorization") != "private-fixture" || lookupPathValue(body, "data.future_token") != mcpRedacted {
+		t.Fatalf("sign exit=%d %s %s", exit, out, stderr)
+	}
+	if exit, body := runJSON(t, app, out, append(args, "--field", "headers")...); exit != 0 || body["Authorization"] != "private-fixture" {
+		t.Fatalf("headers exit=%d %s %s", exit, out, stderr)
+	}
+}
+
+func TestTerminalSecretMessageAndPublicFields(t *testing.T) {
+	for _, operation := range []string{"createMerchantAccountSession", "createReaderConnectionSession"} {
+		inner := map[string]any{"components": []any{"balances"}, "location_id": "loc_fixture", "launch_token_expires_at": "2027-01-01T00:00:00Z", "client_secret": "private-fixture"}
+		data := copyMap(inner)
+		delete(data, "client_secret")
+		data["client_session"] = map[string]any{"stripe": inner}
+		data["private-fixture-label"] = "copied private-fixture"
+		got, _ := maskResponse(operation, map[string]any{"data": data}, true)
+		result := mcpObject(resourceRoot(got))
+		if result["private-fixture-label"] != "copied "+mcpRedacted || result["location_id"] != inner["location_id"] || result["launch_token_expires_at"] != inner["launch_token_expires_at"] || fmt.Sprint(result["components"]) != "[balances]" {
+			t.Errorf("public fields changed: %v", result)
+		}
+	}
+	result := maskAPIError(map[string]any{"error": map[string]any{"message": "Replace whsec_fixture and try again."}}, nil, "", nil)
+	if got := lookupPathValue(result, "error.message"); got != "Replace "+mcpRedacted+" and try again." {
+		t.Errorf("message: %v", got)
+	}
+}
+
+func TestMCPSecretRefundHistory(t *testing.T) {
+	app, _, _ := secretTestApp(t, func(*http.Request) *http.Response {
+		return outcomeResponse(200, "req_refund", `{"data":{"refund_id":"ref_fixture","gift_card_codes":[{"gift_card_id":"gc_new","code":"gc_private_code"}]}}`)
+	})
+	result := mcpCall(t, app, defaultOptions(), "flint_write", map[string]any{
+		"operation": "refunds.create", "confirm": true, "idempotency_key": "fixture",
+		"arguments": map[string]any{"order_id": "ord_fixture", "refund_type": "full"},
+	})
+	if result["isError"] == true || strings.Contains(mcpResultText(result), "gc_private_code") {
+		t.Fatal("expected masked refund")
+	}
+	history, err := app.loadHistory()
+	if err != nil || len(history.Entries) != 2 || history.Entries[0].ID != "ref_fixture" || history.Entries[1].ID != "gc_new" {
+		t.Fatalf("unexpected refund history: %v %v", history, err)
 	}
 }

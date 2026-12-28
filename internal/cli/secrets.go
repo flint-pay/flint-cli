@@ -143,6 +143,10 @@ func (s *responseSecrets) mask(value any, path string) any {
 		}
 		return out
 	case string:
+		message := strings.HasPrefix(path, "/error/") && (strings.HasSuffix(path, "/message") || strings.HasSuffix(path, "/reason_message"))
+		if s.terminal && (message || path == "/error_description") && !mcpCredentialURL(node) {
+			return redactText(node)
+		}
 		if mcpCredentialPattern.MatchString(node) || mcpCredentialURL(node) || s.terminal && terminalCredentialPattern.MatchString(node) {
 			fields[path] = node
 			return mcpRedacted
@@ -155,31 +159,30 @@ func (s *responseSecrets) mask(value any, path string) any {
 // or untyped fields. Longest first handles credentials with a shared prefix.
 func (s *responseSecrets) secretEchoes() *strings.Replacer {
 	unique := map[string]bool{}
-	var collect func(any)
-	collect = func(value any) {
+	// A masked object can also contain public IDs, timestamps and labels.
+	// Only its credential fields can contribute text to the replacement list.
+	var collect func(string, any, bool)
+	collect = func(path string, value any, secret bool) {
 		switch node := value.(type) {
 		case string:
-			if (len(node) >= 8 || s.terminal && len(node) >= 4) && node != mcpRedacted {
+			if secret && (len(node) >= 8 || s.terminal && len(node) >= 4) && node != mcpRedacted {
 				unique[node] = true
 			}
 		case map[string]any:
 			for key, item := range node {
-				if s.terminal || mcpSecretField(key) {
-					collect(item)
-				} else if mcpObject(item) != nil {
-					collect(item)
-				}
+				private := mcpSecretField(key) || s.terminal && terminalSecretField(key, node, path)
+				collect(mcpSecretPath(path, key), item, private)
 			}
 		case []any:
 			if s.terminal {
-				for _, item := range node {
-					collect(item)
+				for i, item := range node {
+					collect(path+"/"+strconv.Itoa(i), item, false)
 				}
 			}
 		}
 	}
-	for _, value := range s.fields {
-		collect(value)
+	for path, value := range s.fields {
+		collect(path, value, true)
 	}
 	values := make([]string, 0, len(unique))
 	for value := range unique {
@@ -197,11 +200,6 @@ func (s *responseSecrets) removeEchoes(value any, path string) any {
 	switch node := value.(type) {
 	case map[string]any:
 		for key, item := range node {
-			// A credential can appear as a key in a free-form JSON object.
-			if s.echoes.Replace(mcpRedactCredentialText(key)) != key || s.terminal && terminalCredentialPattern.MatchString(key) {
-				delete(node, key)
-				continue
-			}
 			node[key] = s.removeEchoes(item, mcpSecretPath(path, key))
 		}
 	case []any:
@@ -314,6 +312,15 @@ func (s *responseSecrets) discover(operationID string, value any) {
 			s.schema(value, "", operationID, mcpObject(content["schema"]), map[string]bool{})
 		}
 	}
+	// The tax callback's create and read operations share a schema. A
+	// repeatable read can never issue the initial signing secret.
+	if operationID == "getTaxCalculationCallback" || operationID == "listTaxCalculationCallbacks" {
+		for path, class := range s.classes {
+			if class == "save" {
+				s.classes[path] = "mask"
+			}
+		}
+	}
 	// The CLI wraps binary and redirect responses in a JSON envelope.
 	var key string
 	switch operationID {
@@ -331,6 +338,11 @@ func (s *responseSecrets) discover(operationID string, value any) {
 
 func maskResponse(operationID string, value any, terminal bool) (any, *responseSecrets) {
 	s := &responseSecrets{terminal: terminal, classes: map[string]string{}, fields: map[string]any{}}
+	// The public document describes secret fields. Its schemas and examples
+	// are data to pass through intact, including on raw API requests.
+	if terminal && operationID == "getOpenAPISpec" && mcpObject(value)["error"] == nil {
+		return value, s
+	}
 	s.discover(operationID, value)
 	return s.redact(value), s
 }

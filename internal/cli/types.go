@@ -189,6 +189,10 @@ type App struct {
 	runCommand                func(context.Context, string, ...string) ([]byte, error)
 	runtimeGOOS               string
 	runtimeGOARCH             string
+
+	// WaitForSecret tells the signal handler that a dispatched write still
+	// needs its response. Closing the returned channel stops that wait.
+	WaitForSecret func() <-chan struct{}
 }
 
 type CLIError struct {

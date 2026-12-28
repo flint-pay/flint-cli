@@ -67,7 +67,7 @@ func TestBuiltCLIExecutesEveryRemoteCommand(t *testing.T) {
 			defer server.Close()
 
 			canonicalArgs := builtRemoteInvocation(command)
-			if accessToken != "" || command.OperationID == "refreshCustomerSession" {
+			if accessToken != "" || command.OperationID == "refreshCustomerSession" || command.OperationID == "resolveShop" || command.OperationID == "resolvePaymentLink" {
 				canonicalArgs = append(canonicalArgs, "--live")
 			}
 			input := builtInputBody(t, bin, command)
@@ -216,6 +216,7 @@ func runBuiltCLI(t *testing.T, bin string, argv []string, apiKey, accessToken, b
 	process := exec.Command(bin, argv...)
 	process.Env = append(
 		os.Environ(),
+		"CI=false",
 		"FLINT_API_KEY="+apiKey,
 		"FLINT_ACCESS_TOKEN="+accessToken,
 		"FLINT_WORKLOAD_IDENTITY_ID=",

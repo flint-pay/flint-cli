@@ -32,14 +32,27 @@ The installer uses `/usr/local/bin` when you can write to it and `$HOME/.local/b
 Flint CLI images use `vX.Y.Z` tags and a `latest` tag. Run a pinned image to check its CLI and API versions.
 
 ```bash
-docker run --rm ghcr.io/flint-pay/flint-cli:v0.21.0 version
+docker run --rm ghcr.io/flint-pay/flint-cli:v3.0.0 version
 ```
 
 Put Flint arguments after the image name. Export your sandbox API key as `FLINT_API_KEY` to make it available in the container.
 
 ```bash
-docker run --rm -e FLINT_API_KEY ghcr.io/flint-pay/flint-cli:v0.21.0 whoami
+docker run --rm -e FLINT_API_KEY ghcr.io/flint-pay/flint-cli:v3.0.0 whoami
 ```
+
+The official image and jobs with `CI=true` require `--secrets-file PATH` or `--reveal` before any command that can issue a one-time secret. To keep a new key after the container exits, mount a private host folder and run the container as its owner.
+
+```bash
+mkdir -m 700 "$HOME/flint-secrets"
+docker run --rm -e FLINT_API_KEY -e HOME=/tmp \
+  --user "$(id -u):$(id -g)" --workdir /secrets \
+  --mount "type=bind,source=$HOME/flint-secrets,target=/secrets" \
+  ghcr.io/flint-pay/flint-cli:v3.0.0 \
+  api-keys create --name ci --access read_only --confirm --secrets-file /secrets/ci-key.json
+```
+
+Move the key from `$HOME/flint-secrets/ci-key.json` to your secret store, then delete the file. Use `--reveal` only when you can keep the output out of logs.
 
 For profiles and forwarding webhooks to the host, see [Run in a container](https://developers.withflintpay.com/docs/guides/cli#run-in-a-container).
 
@@ -115,7 +128,7 @@ flint orders get ord_123 --live
 
 When Flint can't verify a token's environment, `--live` acknowledges that the command may reach live data. Pass it even for a partner app or buyer session token you expect to use in a sandbox. The flag doesn't change the token's environment or replace `--confirm`.
 
-Pass `--live` for `customer-sessions refresh` and for license validation, activation, and release without a credential. The refresh token or product ID can select live data.
+Pass `--live` for `customer-sessions refresh` and for license validation, activation, and release without a credential. The refresh token or product ID can select live data. Also pass `--live` for `shops resolve` and `payment-links resolve`. Both can create a live checkout session, and resolving a shop can create an order. Public shop, listing, and payment link reads still work without the flag.
 
 Environment credentials (`FLINT_API_KEY`, `FLINT_ACCESS_TOKEN`, or `FLINT_WORKLOAD_IDENTITY_ID`) override configured browser-session contexts. An explicit `--context` cannot be combined with these overrides. Merchant and sandbox guards still apply.
 
@@ -472,9 +485,9 @@ It does not suggest resource IDs or history values. Reload after upgrading Flint
 
 Flint shows `[REDACTED]` for secrets in human, JSON, and NDJSON output. This applies before `--select` and `--jq` run. Checkout URLs, public invoice URLs, access links, exchange payment links, and payment action links stay visible. Share them only with the intended recipient.
 
-Flint saves one-time API keys, sandbox keys, webhook and callback signing secrets, partner app client secrets, and gift card codes in a new file under `secrets/` in the Flint config directory. It prints the path on stderr, even with `--quiet`. Short-lived tokens, payment client secrets, upload targets, and values you can read again stay hidden without an automatic file.
+By default, Flint saves one-time API keys (including sandbox and demo keys), webhook and callback signing secrets, partner app client secrets, and gift card codes in a new file under `secrets/` in the Flint config directory. It prints the path on stderr, even with `--quiet`. Short-lived tokens, payment client secrets, upload targets, and values you can read again stay hidden without an automatic file.
 
-To save all hidden fields to a new file in a directory you control, use `--secrets-file`. To capture a secret directly, add `--reveal` to `--field`. Choose one of these examples for a sandbox key.
+Use `--secrets-file` to save all hidden fields from a write. Reads never create a secrets file, even with this flag. To capture a secret directly, add `--reveal` to `--field`. Choose one of these examples for a sandbox key.
 
 ```sh
 flint api-keys create --name ci --access read_only --confirm --secrets-file ./ci-key.json
@@ -484,9 +497,17 @@ flint api-keys create --name ci --access read_only --confirm --secrets-file ./ci
 key=$(flint api-keys create --name ci --access read_only --confirm --reveal --field secret_key)
 ```
 
-Flint checks the file before sending the request. It refuses existing files and symbolic links. On Unix, the file has mode `0600` and the automatic directory has mode `0700`. Each JSON record has `operation`, `resource_id`, `created_at` (UTC), and `fields` keyed by JSON Pointer, such as `/data/secret_key`. Streams can write one record per line. Move secrets to your secret store and delete the file. If a write fails after Flint issues a one-time secret, the CLI warns you and prints that secret on stderr so you can recover it. Keep stderr private.
+Flint checks the destination before sending a write. It won't overwrite a file or follow a symbolic link at the file or the automatic `secrets` directory. Parent directories can be links. On Unix, the file has mode `0600` and the automatic directory has mode `0700`. The JSON file contains `operation`, `resource_id`, `created_at` (UTC), and `fields` keyed by JSON Pointer, such as `/data/secret_key`. Move secrets to your secret store and delete the file.
 
-Without `--reveal`, Flint rejects `--field` for a hidden field before sending the request. With `--reveal`, Flint skips the automatic file. `flint auth token` and `flint license-keys reveal` still print the requested credential. Invoice PDFs contain the shareable invoice link. You can still use `--save-to invoice.pdf` or pipe the bytes with `--save-to -` without adding `--reveal`.
+In [the official container](#run-in-a-container) or with `CI=true`, choose a persistent file or pass `--reveal` before running a command that can issue a one-time secret. With `--reveal`, Flint skips the automatic file. For a raw write to a route the CLI doesn't recognize, Flint treats every hidden field as a one-time secret.
+
+Keep stderr private. If Flint can't save a one-time secret after a write, it prints the value and a warning there. A command that only sometimes issues a secret, such as `refunds create`, can still run when the automatic directory is unavailable. If a requested file fails after the write succeeds, Flint exits with an error. Don't send the write again.
+
+If you press Ctrl-C while waiting for a one-time secret, Flint keeps waiting and prints recovery instructions, including the idempotency key when available. Press Ctrl-C again to stop waiting.
+
+Flint rejects `--field` for a known hidden field before sending the request unless you add `--reveal`. If Flint first recognizes a secret in the response, it exits with an error instead of printing the marker as the selected value. Check whether the write succeeded before retrying.
+
+`flint auth token` and `flint license-keys reveal` print the requested credential. `flint webhook-endpoints sign-delivery` prints the signed body and headers. Invoice PDFs contain the shareable invoice link. You can still use `--save-to invoice.pdf` or pipe the bytes with `--save-to -` without adding `--reveal`.
 
 ### Work with lists and fields
 

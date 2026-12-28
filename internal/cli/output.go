@@ -308,6 +308,9 @@ func (a *App) writeResult(value any, cmd *Command, opts Options) *CLIError {
 		if !opts.Reveal && a.mcpGate == nil {
 			for _, v := range values {
 				if v == mcpRedacted {
+					if cmd != nil && !opts.DryRunClient() && resolveAPICommand(cmd, opts).Mutation {
+						return configError("SECRET_FIELD_HIDDEN", "The request succeeded. Do not send it again. Flint hid the selected value because it contains a secret.", nil)
+					}
 					return fieldRevealRequired()
 				}
 			}

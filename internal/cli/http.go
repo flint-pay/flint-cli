@@ -229,7 +229,10 @@ func (a *App) doRequest(ctx context.Context, baseURL, key, method, path string, 
 }
 
 type terminalPolicyKey struct{}
-type terminalPolicy struct{ reveal, save bool }
+type terminalPolicy struct {
+	reveal bool
+	opts   *Options
+}
 
 // versionProbe omits the version pin and reads only response headers. Doctor can
 // discover the server's default version without downloading the OpenAPI document.
@@ -286,10 +289,9 @@ func (a *App) doAPIRequest(ctx context.Context, baseURL, key, method, path strin
 		// start another attempt. Preserve the original request deadline.
 		var attemptCtx context.Context
 		var cancelAttempt context.CancelFunc
-		if deadline, ok := ctx.Deadline(); policy.save && ok && method != http.MethodGet {
-			if ctx.Err() != nil {
-				return nil, networkError("CLIENT_CANCELED", "The command was canceled.", ctx.Err())
-			}
+		deadline, bounded := ctx.Deadline()
+		saving := bounded && policy.opts != nil && policy.opts.secrets != nil && method != http.MethodGet
+		if saving {
 			attemptCtx, cancelAttempt = context.WithDeadline(context.WithoutCancel(ctx), deadline)
 		} else {
 			attemptCtx, cancelAttempt = context.WithCancel(ctx)
@@ -356,6 +358,12 @@ func (a *App) doAPIRequest(ctx context.Context, baseURL, key, method, path strin
 				}
 				fmt.Fprintf(a.Stderr, "debug: idempotency key %s\n", debugKey)
 			}
+		}
+		if saving {
+			if ctx.Err() != nil {
+				return nil, networkError("CLIENT_CANCELED", "The command was canceled.", ctx.Err())
+			}
+			cancelAttempt = a.interruptSecretWrite(ctx, attemptCtx, cancelAttempt, *policy.opts, method, path, idempotencyKey, body)
 		}
 		fact := &requestAttempt{}
 		history.attempts = append(history.attempts, fact)

@@ -209,11 +209,15 @@ func (a *App) Run(argv []string) int {
 	if !opts.DryRunClient() && effective.Mutation {
 		history := value
 		if opts.Reveal || a.mcpGate != nil {
-			history, _ = maskResponse(effective.OperationID, value, true)
+			history = maskedHistory(effective.OperationID, value)
 		}
 		if err := a.recordHistory(history, effective.CanonicalName, historyScopeFromResolved(resolved)); err != nil && !opts.Quiet {
 			fmt.Fprintln(a.Stderr, "warning: could not record resource history: "+err.Error())
 		}
+	}
+	if opts.secrets != nil && opts.secrets.writeErr != nil {
+		err := opts.secrets.writeErr
+		return a.fail(configError("SECRETS_FILE_WRITE_FAILED", "The request succeeded. Do not send it again. Flint could not save the requested secrets file. "+terminalSafe(err.Error()), err), opts)
 	}
 	if e := a.writeResult(value, cmd, opts); e != nil {
 		// Preserve recovery information if presentation fails after the write.
@@ -451,6 +455,8 @@ func (a *App) printCommandHelp(cmd *Command) {
 		fmt.Fprintln(a.Stdout, "Use a live credential and pass --live to list sandboxes.")
 	case "refreshCustomerSession":
 		fmt.Fprintln(a.Stdout, "Pass --live because the refresh token can select a live session.")
+	case "resolvePaymentLink", "resolveShop":
+		fmt.Fprintln(a.Stdout, "Pass --live because the offer can create a live checkout session.")
 	case "revealLicenseKey":
 		fmt.Fprintln(a.Stdout, "The response prints a full license key. Keep the output private.")
 	}

@@ -90,7 +90,7 @@ func (a *App) executeAPI(ctx context.Context, cmd *Command, opts Options, resolv
 		return masked, nil
 	}
 	if a.mcpGate == nil {
-		ctx = context.WithValue(ctx, terminalPolicyKey{}, terminalPolicy{reveal: opts.Reveal, save: opts.secrets != nil && cmd.Mutation})
+		ctx = context.WithValue(ctx, terminalPolicyKey{}, terminalPolicy{reveal: opts.Reveal, opts: &opts})
 	}
 	if cmd.CanonicalName == "listen" {
 		return a.executeListen(ctx, cmd, opts, req, key, baseURL)

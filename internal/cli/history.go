@@ -166,6 +166,23 @@ func (a *App) updateHistory(update func(*History) error) error {
 	})
 }
 
+// A refund may report a new gift card only inside the one-time codes.
+// Keep its public ID in history without copying the code or its echoes.
+func maskedHistory(operation string, value any) any {
+	masked, secrets := maskResponse(operation, value, true)
+	if cards, ok := secrets.fields["/data/gift_card_codes"].([]any); ok {
+		var ids []any
+		for _, card := range cards {
+			id, _ := mcpObject(card)["gift_card_id"].(string)
+			if strings.HasPrefix(id, publicResourceIDPrefixes["gift_card_id"]) && secrets.echoes.Replace(redactText(id)) == id {
+				ids = append(ids, id)
+			}
+		}
+		mcpObject(resourceRoot(masked))["gift_card_codes"] = ids
+	}
+	return masked
+}
+
 func (a *App) recordHistory(value any, cmd string, scope historyScope) error {
 	ids := map[string]bool{}
 	collectIDs(value, ids)

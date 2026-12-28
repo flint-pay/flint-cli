@@ -23,7 +23,7 @@ const helperCleanup = 3 * time.Second
 
 func TestMain(m *testing.M) {
 	if mode := os.Getenv(signalHelperEnv); mode != "" {
-		ctx, stop := signalContext(context.Background())
+		ctx, stop, _ := signalContext(context.Background())
 		fmt.Println("ready")
 		<-ctx.Done()
 		fmt.Println("canceled")

@@ -15,7 +15,7 @@ Run `flint history` to find a recent ID or `flint history --clear --confirm` to 
 
 ## Update scripts that read secrets
 
-If a script reads a secret with `--field`, add `--reveal`. Without it, Flint refuses the command before sending a request. For example, to capture a new sandbox key, run the command in a private shell with tracing off.
+If a script reads a secret with `--field`, add `--reveal`. Without it, Flint refuses a known hidden field before sending a request. If Flint recognizes the secret only in the response, it exits with an error and tells you when the write succeeded. Don't repeat a successful write. For example, to capture a new sandbox key, run the command in a private shell with tracing off.
 
 ```sh
 key=$(flint api-keys create --name ci --access read_only --confirm --reveal --field secret_key)
@@ -28,10 +28,13 @@ flint api-keys create --name ci --access read_only --confirm --secrets-file ./ci
 ```
 
 - Human, JSON, NDJSON, `--select`, and `--jq` output now show `[REDACTED]` for hidden values. Checkout, invoice, access, exchange payment, and payment action links stay visible.
-- With neither flag, Flint saves one-time keys, signing secrets, partner app client secrets, and gift card codes in a new private file under `secrets/` in the Flint config directory. The path goes to stderr. If saving fails after issuance, stderr includes the one-time secret and a warning. Keep logs private.
-- `--secrets-file PATH` also saves hidden fields such as customer session tokens, payment client secrets, and upload targets. Flint checks the destination first and refuses existing files and symbolic links. It removes the reservation if the request fails or returns no secrets. Move the values to your secret store, then delete the file.
+- In the [official container](../README.md#run-in-a-container) or with `CI=true`, choose a persistent `--secrets-file` or pass `--reveal`. Otherwise, commands that can issue one-time secrets stop before sending.
+- On a persistent machine, Flint saves one-time keys (including demo keys), signing secrets, partner app client secrets, and gift card codes under `secrets/` in the Flint config directory. The path goes to stderr. For unknown raw writes, Flint saves every field it hides.
+- `--secrets-file PATH` saves all hidden fields from a write, including customer session tokens and upload targets. Reads never create a file. Flint refuses existing files and symbolic links at the destination and removes unused files. Move the values to your secret store, then delete the file.
+- Keep logs private. If saving fails after issuance, stderr includes the one-time secret and a warning. If you requested the file, the command also exits with an error. Don't repeat the write.
+- After Ctrl-C during a write that can issue a secret, check stderr for recovery instructions. Press Ctrl-C again to stop waiting.
 - `flint auth token` and `flint license-keys reveal` still print the credential. Add `--reveal` to `license-keys rotate-key` to print the rotated key. Invoice PDF output stays the same. Use `--save-to invoice.pdf` to save a copy or `--save-to -` to pipe it without `--reveal`.
-- `flint listen` hides secrets in displayed events. Forwarded webhook bodies and signatures stay unchanged.
+- `flint listen` hides secrets in displayed events. Forwarded webhook bodies and signatures stay unchanged. `flint webhook-endpoints sign-delivery` still prints the signed body and headers.
 
 ## Acknowledge live access on every command
 
@@ -53,13 +56,15 @@ Omit `--live` for a verified sandbox credential. Commands such as `flint logout`
 
 ### Calls without a credential
 
-Pass `--live` for `license-keys validate`, `license-key-activations create`, and `license-key-activations release` when you omit the credential. The first product ID picks the environment. Also pass `--live` for `customer-sessions refresh`, where the refresh token picks the session. These rules apply to raw `flint api` calls too.
+Pass `--live` for `license-keys validate`, `license-key-activations create`, and `license-key-activations release` when you omit the credential. The first product ID picks the environment. Also pass `--live` for `customer-sessions refresh`, where the refresh token picks the session.
+
+Use `--live` for `payment-links resolve` and `shops resolve`. Both can create a checkout session. Resolving a shop can also create an order. These rules apply to raw `flint api` calls too.
 
 The following public routes keep their existing rules.
 
 - `openapi get` returns the public API description. Demo session creation and reset use isolated demo data.
 - Onboarding start and email verification set up a new account. OAuth device authorization, reauthorization, contexts, token exchange, and revocation handle sign-in. The partner authorization preview describes the consent request. Authorization with `mode=live` still needs `--live`.
-- Public shop, listing, and payment link reads show the published offer. Shop and payment link resolution start buyer checkout from that offer.
+- Public shop, listing, and payment link reads show the published offer.
 
 ### When you can omit `--live` with a live credential
 

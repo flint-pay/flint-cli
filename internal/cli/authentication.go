@@ -99,6 +99,10 @@ func metadataAuthRequired(security []map[string][]string) bool {
 	return len(security) > 0
 }
 
+func keylessResourceAccess(id string) bool {
+	return id == "refreshCustomerSession" || id == "resolvePaymentLink" || id == "resolveShop"
+}
+
 func optionalAuth(cmd *Command) bool {
 	return !cmd.AuthRequired && merchantBearerRoute(cmd)
 }
@@ -190,8 +194,9 @@ func (a *App) authenticateCommand(ctx context.Context, command *Command, opts Op
 			return "", "", envelope, configError("INVALID_BASE_URL", err.Error(), err)
 		}
 		if keyless {
-			// The refresh token selects a session even without a bearer credential.
-			if command.OperationID == "refreshCustomerSession" && opts.requiresResourceAccess() {
+			// A token or public offer can select live resources even without
+			// a bearer credential. Resolution creates a checkout session.
+			if keylessResourceAccess(command.OperationID) && opts.requiresResourceAccess() {
 				envelope.Data = AuthContext{AuthType: "none", Environment: environmentUnverified}
 				return "", baseURL, envelope, nil
 			}

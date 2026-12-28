@@ -6,45 +6,79 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 )
 
 // Reserve the actual destination before sending. Keep the descriptor open
 // through the request, so another invocation cannot take the same name.
 type secretFile struct {
-	file  *os.File
-	info  os.FileInfo
-	saved bool
+	file       *os.File
+	info       os.FileInfo
+	saved      bool
+	reserveErr error
+	writeErr   error
 }
 
 func (a *App) prepareSecrets(cmd *Command, opts *Options) *CLIError {
-	if a.mcpGate != nil || opts.DryRunClient() {
+	if a.mcpGate != nil || opts.DryRunClient() || cmd.OperationID == "getOpenAPISpec" {
 		return nil
 	}
-	if opts.Field != "" && !opts.Reveal && !(revealsLicenseKey(cmd) && opts.Field == "key") && maskedField(cmd, opts.Field) {
+	if opts.Field != "" && !opts.Reveal && !printsSecret(cmd, strings.SplitN(opts.Field, ".", 2)[0]) && maskedField(cmd, opts.Field) {
 		return fieldRevealRequired()
+	}
+	// A read is repeatable, even if its schema is shared with a write.
+	if !cmd.Mutation || cmd.Method == "GET" || cmd.Method == "HEAD" || cmd.OperationID == "lookupLicenseKey" || cmd.OperationID == "validateLicenseKey" {
+		return nil
 	}
 	if opts.SecretsFile == "" {
 		if opts.Reveal {
 			return nil
 		}
-		needed := false
-		for _, class := range responseSecretPlan(cmd.OperationID) {
-			if class == "save" {
-				needed = true
-				break
-			}
+		unknown := unknownRawOperation(cmd)
+		if !unknown && !issuesSecret(cmd.OperationID) {
+			return nil
 		}
-		if !needed {
+		if strings.EqualFold(os.Getenv("CI"), "true") || os.Getenv("FLINT_CLI_CONTAINER") == "true" {
+			if !unknown {
+				return configError("SECRETS_DESTINATION_REQUIRED", "This command can issue a one-time secret. In CI or a container, pass --secrets-file PATH on persistent storage or --reveal before sending.", nil)
+			}
+			// A newer operation can issue an unknown credential. A temporary
+			// folder cannot preserve it, so use the emergency handoff if needed.
+			opts.secrets = &secretFile{reserveErr: errors.New("no persistent destination was provided")}
 			return nil
 		}
 	}
 	target, err := a.reserveSecrets(opts.SecretsFile)
 	if err != nil {
-		return configError("SECRETS_FILE_UNAVAILABLE", "Cannot create a private secrets file. Choose a new, writable path with --secrets-file or use --reveal. "+terminalSafe(err.Error()), err)
+		if opts.SecretsFile != "" || alwaysIssuesSecret(cmd.OperationID) {
+			return configError("SECRETS_FILE_UNAVAILABLE", "Cannot create a private secrets file. Choose a new, writable path with --secrets-file or use --reveal. "+terminalSafe(err.Error()), err)
+		}
+		// Refunds, updates, and other conditional issuers often have nothing
+		// to save. Report the failure only if a secret actually comes back.
+		target = &secretFile{reserveErr: err}
 	}
 	opts.secrets = target
 	return nil
+}
+
+func issuesSecret(id string) bool {
+	for _, class := range responseSecretPlan(id) {
+		if class == "save" {
+			return true
+		}
+	}
+	return false
+}
+
+// Check the first successful issuance. Replays can omit an expired secret.
+func alwaysIssuesSecret(id string) bool {
+	switch id {
+	case "createAPIKey", "createDemoSession", "resetDemoSession", "createGiftCard", "rotateGiftCardCode",
+		"rotatePartnerAppSecret", "rotateWebhookEndpointSecret", "rotateDeliveryRateCallbackSecret", "rotateTaxCalculationCallbackSecret":
+		return true
+	}
+	return false
 }
 
 func fieldRevealRequired() *CLIError {
@@ -67,29 +101,16 @@ func (a *App) reserveSecrets(path string) (*secretFile, error) {
 	if err != nil {
 		return nil, err
 	}
-	info, err := os.Lstat(dir)
-	if err != nil {
-		return nil, err
-	}
-	if !info.IsDir() {
-		return nil, fmt.Errorf("choose a directory without symbolic links instead of %s", dir)
-	}
-	// Check intermediate directories too. macOS exposes its temporary and
-	// variable-data directories through standard /private aliases.
-	for parent := filepath.Dir(dir); parent != filepath.Dir(parent); parent = filepath.Dir(parent) {
-		if runtime.GOOS == "darwin" && (parent == "/var" || parent == "/tmp") {
-			continue
-		}
-		entry, err := os.Lstat(parent)
+	if path == "" {
+		// A home or config directory may be linked. The managed secrets
+		// directory itself must be a private directory, never a symlink.
+		info, err := os.Lstat(dir)
 		if err != nil {
 			return nil, err
 		}
-		if entry.Mode()&os.ModeSymlink != 0 {
-			return nil, fmt.Errorf("choose a path without the symbolic link %s", parent)
+		if !info.IsDir() || runtime.GOOS != "windows" && info.Mode().Perm() != 0700 {
+			return nil, fmt.Errorf("%s must be a private directory with mode 0700", dir)
 		}
-	}
-	if path == "" && runtime.GOOS != "windows" && info.Mode().Perm() != 0700 {
-		return nil, fmt.Errorf("%s must have mode 0700", dir)
 	}
 	var file *os.File
 	if path == "" {
@@ -131,7 +152,7 @@ func (s *secretFile) sameFile() bool {
 }
 
 func (s *secretFile) close() {
-	if s == nil {
+	if s == nil || s.file == nil {
 		return
 	}
 	_ = s.file.Close()
@@ -155,7 +176,10 @@ func secretResourceID(cmd *Command, value any) string {
 	return primaryHistoryID(value, historyPrefixForCommand(cmd.CanonicalName))
 }
 
-func (s *secretFile) write(record secretRecord, stream bool) error {
+func (s *secretFile) write(record secretRecord) error {
+	if s.reserveErr != nil {
+		return s.reserveErr
+	}
 	if !s.sameFile() {
 		return errors.New("the reserved file was moved or replaced")
 	}
@@ -165,10 +189,8 @@ func (s *secretFile) write(record secretRecord, stream bool) error {
 	if err := s.file.Sync(); err != nil {
 		return err
 	}
-	if !stream {
-		if err := s.file.Close(); err != nil {
-			return err
-		}
+	if err := s.file.Close(); err != nil {
+		return err
 	}
 	if !s.sameFile() {
 		return errors.New("the reserved file was moved or replaced")
@@ -186,7 +208,7 @@ func (a *App) terminalResponse(cmd *Command, opts Options, value any) any {
 	if opts.secrets != nil && len(secrets.fields) != 0 {
 		once := map[string]any{}
 		for path, field := range secrets.fields {
-			if secrets.classes[path] == "save" {
+			if secrets.classes[path] == "save" || unknownRawOperation(cmd) {
 				once[path] = field
 			}
 		}
@@ -200,15 +222,17 @@ func (a *App) terminalResponse(cmd *Command, opts Options, value any) any {
 				op = cmd.CanonicalName
 			}
 			record := secretRecord{op, secretResourceID(cmd, value), a.Now().UTC(), fields}
-			stream := opts.streamCommand || opts.Paginate || opts.Output == "ndjson"
-			alreadySaved := opts.secrets.saved
-			if err := opts.secrets.write(record, stream); err != nil {
-				fmt.Fprintln(a.Stderr, "Warning: Flint could not save the secrets. "+terminalSafe(err.Error()))
+			if err := opts.secrets.write(record); err != nil {
+				if opts.SecretsFile != "" {
+					opts.secrets.writeErr = err
+				} else {
+					fmt.Fprintln(a.Stderr, "Warning: Flint could not save the secrets. "+terminalSafe(err.Error()))
+				}
 				if len(once) > 0 {
 					fmt.Fprintln(a.Stderr, "Copy these one-time secrets now and keep them private.")
 					_ = writeJSON(a.Stderr, once)
 				}
-			} else if !alreadySaved {
+			} else {
 				fmt.Fprintln(a.Stderr, "Flint saved secrets in "+terminalSafe(opts.secrets.file.Name()))
 			}
 		}
@@ -216,16 +240,25 @@ func (a *App) terminalResponse(cmd *Command, opts Options, value any) any {
 	if opts.Reveal {
 		return value
 	}
-	// The dedicated reveal command exposes only the requested key. Other
-	// credentials, including fields added by newer API versions, stay hidden.
-	if revealsLicenseKey(cmd) {
-		if key, ok := secrets.fields["/data/key"].(string); ok {
-			mcpObject(resourceRoot(masked))["key"] = key
+	// Restore only the fields this command exists to return.
+	for path, field := range secrets.fields {
+		name, direct := strings.CutPrefix(path, "/data/")
+		if direct && printsSecret(cmd, name) {
+			mcpObject(resourceRoot(masked))[name] = field
 		}
 	}
 	return masked
 }
 
-func revealsLicenseKey(cmd *Command) bool {
-	return cmd.OperationID == "revealLicenseKey" && cmd.CanonicalName != "api"
+func printsSecret(cmd *Command, name string) bool {
+	if cmd.CanonicalName == "api" {
+		return false
+	}
+	switch cmd.OperationID {
+	case "revealLicenseKey":
+		return name == "key"
+	case "signWebhookEndpointDelivery":
+		return name == "body" || name == "headers"
+	}
+	return false
 }

@@ -93,7 +93,7 @@ func (a *App) prepareRequest(ctx context.Context, cmd *Command, opts Options, re
 		}
 	}
 	if unknownRawOperation(cmd) {
-		warning := fmt.Sprintf("%s %s is absent from CLI %s schema snapshot %s. Body and scope validation are unavailable; unknown writes are sent once, without automatic retries.", cmd.Method, cmd.APIPath, a.Info.Version, embeddedSnapshotHash())
+		warning := fmt.Sprintf("%s %s is absent from CLI %s schema snapshot %s. Body and scope validation are unavailable; unknown writes are sent once, without automatic retries.", cmd.Method, displayPath(cmd.APIPath), a.Info.Version, embeddedSnapshotHash())
 		req.Warnings = append(req.Warnings, map[string]any{"message": warning})
 		if !opts.Quiet {
 			fmt.Fprintln(a.Stderr, "warning: "+warning)
