@@ -291,25 +291,6 @@ func TestHelpDescriptionLint(t *testing.T) {
 	}
 }
 
-func TestQueryArrayHistoryReferences(t *testing.T) {
-	app, _, _ := testApp(t, "http://127.0.0.1:1")
-	resolved := ResolvedConfig{ProfileName: "default", Environment: "sandbox"}
-	if err := app.saveHistory(History{Entries: []HistoryEntry{{ID: "ord_history", ResourceType: "order", Profile: "default", Environment: "sandbox"}}}); err != nil {
-		t.Fatal(err)
-	}
-	cmd, _ := app.Registry.ByName("orders.list")
-	opts := defaultOptions()
-	opts.Raw["order-id"] = []string{"@last.ord,ord_explicit"}
-	req, err := app.prepareRequest(t.Context(), cmd, opts, resolved, "", "http://127.0.0.1:1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	parsed, _ := url.Parse(req.Path)
-	if got := parsed.Query()["order_id"]; !reflect.DeepEqual(got, []string{"ord_history", "ord_explicit"}) {
-		t.Fatalf("query history values=%v", got)
-	}
-}
-
 func TestMCPQueryTimeDescriptions(t *testing.T) {
 	app := discoveryFixture(t)
 	cmd, _ := app.Registry.ByName("customers.list")

@@ -207,16 +207,12 @@ func (r *Registry) ByPath(path []string) (*Command, bool) {
 
 func pathWithFlint(parts ...string) []string { return append([]string{"flint"}, parts...) }
 func ex(lines ...string) []string            { return lines }
-func pos(name, prefix, description string) Arg {
-	return Arg{Name: name, Type: "string", Required: true, Positional: 1, IDPrefix: prefix, AcceptsHistoryRef: true, Description: description}
-}
 func flag(name, typ, body, query, description string, required bool) Arg {
 	return Arg{Name: name, Flag: "--" + strings.ReplaceAll(name, "_", "-"), Type: typ, BodyPath: body, Query: query, Required: required, Description: description}
 }
 func idFlag(name, prefix, body, query, description string, required bool) Arg {
 	argument := flag(name, "string", body, query, description, required)
 	argument.IDPrefix = prefix
-	argument.AcceptsHistoryRef = true
 	return argument
 }
 

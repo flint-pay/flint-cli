@@ -86,9 +86,6 @@ func publicAPIArguments(
 			Description: description,
 			IDPrefix:    publicResourceIDPrefixes[name],
 		}
-		if argument.IDPrefix != "" || isPublicResourceID(name) {
-			argument.AcceptsHistoryRef = true
-		}
 		if location == "path" {
 			applyQueryArgumentContract(&argument, schema)
 			pathPosition++

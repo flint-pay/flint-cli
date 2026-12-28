@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -71,7 +70,7 @@ func TestEveryRegisteredCommandAcceptsEveryDeclaredArgument(t *testing.T) {
 	}
 }
 
-func TestEveryResourceIDArgumentDeclaresHistoryReference(t *testing.T) {
+func TestResourceIDArgumentPrefixes(t *testing.T) {
 	resourcePrefixesByName := map[string]string{
 		"checkout_session_customer_verification_id": "cscv_",
 
@@ -135,142 +134,13 @@ func TestEveryResourceIDArgumentDeclaresHistoryReference(t *testing.T) {
 			if argument.Name == "resource_id" {
 				isResourceID = true
 			}
-			resourceShaped := strings.HasSuffix(argument.Name, "_id") ||
-				strings.HasSuffix(argument.BodyPath, "_id") ||
-				strings.HasSuffix(argument.Query, "_id")
-			if resourceShaped && argument.Name != "request_id" && argument.Name != "related_request_id" &&
-				argument.Name != "external_event_id" && argument.Name != "context_id" &&
-				argument.Name != "external_reference_id" && !isResourceID {
-				if isPublicResourceID(argument.Name) && !argument.AcceptsHistoryRef {
-					t.Errorf("%s %s does not accept resource history references", command.CanonicalName, argument.Name)
-				}
-				continue
-			}
 			if !isResourceID {
 				continue
-			}
-			if !argument.AcceptsHistoryRef {
-				t.Errorf("%s %s does not declare accepts_history_ref", command.CanonicalName, argument.Name)
 			}
 			if argument.IDPrefix != wantPrefix {
 				t.Errorf("%s %s id_prefix = %q, want %q", command.CanonicalName, argument.Name, argument.IDPrefix, wantPrefix)
 			}
 		}
-	}
-}
-
-func TestEveryResourcePrefixHasAHistoryQualifier(t *testing.T) {
-	for prefix := range resourcePrefixes {
-		if qualifier := historyQualifierForPrefix(prefix); qualifier == "" {
-			t.Errorf("resource prefix %q has no @last qualifier", prefix)
-		}
-	}
-}
-
-func TestEveryHistoryReferenceArgumentResolvesAndMissingFails(t *testing.T) {
-	template := New(BuildInfo{Version: "test", APIVersion: "2026-02-01", SchemaHash: "test"})
-	template.Registry.ensureAPICommands()
-	resolved := ResolvedConfig{ProfileName: "default", Environment: "sandbox"}
-	for _, command := range template.Registry.Commands {
-		for _, argument := range command.Arguments {
-			if argument.ArrayEdit != "" {
-				continue
-			}
-			if !argument.AcceptsHistoryRef {
-				continue
-			}
-			qualifier := historyQualifierForPrefix(argument.IDPrefix)
-			if argument.IDPrefix != "" && qualifier == "" {
-				t.Errorf("%s %s prefix %q has no history qualifier", command.CanonicalName, argument.Name, argument.IDPrefix)
-				continue
-			}
-			references := []string{"@last"}
-			historyID := argument.IDPrefix + "history"
-			if argument.IDPrefix == "" {
-				qualifier = "pi"
-				historyID = "pi_history"
-				references = nil
-			}
-			references = append(references, "@last."+qualifier)
-
-			for _, reference := range references {
-				name := command.CanonicalName + "/" + argument.Name + "/" + strings.TrimPrefix(reference, "@last")
-				t.Run(name, func(t *testing.T) {
-					app, _, _ := testAppFromTemplate(t, "", template)
-					if err := app.saveHistory(History{Entries: []HistoryEntry{{
-						ID:           historyID,
-						ResourceType: resourceTypeForPrefix(argument.IDPrefix),
-						Command:      "test",
-						Profile:      resolved.ProfileName,
-						Environment:  resolved.Environment,
-						CreatedAt:    time.Now(),
-					}}}); err != nil {
-						t.Fatal(err)
-					}
-
-					options := historyReferenceOptions(t, template.Registry, command, argument, reference)
-					historyCommand := command
-					if generatedBodyArgument(argument) {
-						// Isolate history resolution from variant and dependent-field validation.
-						// Schema-valid generated flags are exercised by the round-trip matrix.
-						copy := *command
-						copy.OperationID = ""
-						historyCommand = &copy
-					}
-					request, cliErr := app.prepareRequest(context.Background(), historyCommand, options, resolved, "flint_test_test", "")
-					if cliErr != nil {
-						t.Fatalf("prepareRequest(%s): %v", reference, cliErr)
-					}
-					serialized := request.Path + string(request.Body)
-					if command.CanonicalName == "listen" && argument.Name == "webhook_endpoint_id" {
-						serialized += strings.Join(options.Raw["webhook-endpoint-id"], "")
-					}
-					if !strings.Contains(serialized, historyID) {
-						t.Errorf("prepared request does not contain resolved ID %q: %s", historyID, serialized)
-					}
-					if strings.Contains(serialized, "@last") {
-						t.Errorf("prepared request leaked history reference: %s", serialized)
-					}
-
-					emptyApp, _, _ := testAppFromTemplate(t, "", template)
-					missingOptions := historyReferenceOptions(t, template.Registry, command, argument, reference)
-					_, missingErr := emptyApp.prepareRequest(context.Background(), historyCommand, missingOptions, resolved, "flint_test_test", "")
-					if missingErr == nil || missingErr.Code != "HISTORY_REFERENCE_NOT_FOUND" || missingErr.ExitCode != ExitUsage {
-						t.Fatalf("missing history error = %#v, want HISTORY_REFERENCE_NOT_FOUND exit %d", missingErr, ExitUsage)
-					}
-				})
-			}
-		}
-	}
-}
-
-func TestOrderPaymentHistoryMapKeyResolves(t *testing.T) {
-	command, ok := NewRegistry().ByName("orders.pay")
-	if !ok {
-		t.Fatal("orders.pay command is missing")
-	}
-	resolved := ResolvedConfig{ProfileName: "default", Environment: "sandbox"}
-	app, _, _ := testApp(t, "")
-	if err := app.saveHistory(History{Entries: []HistoryEntry{{
-		ID: "pi_history", ResourceType: "payment_intent", Command: "test",
-		Profile: resolved.ProfileName, Environment: resolved.Environment, CreatedAt: time.Now(),
-	}}}); err != nil {
-		t.Fatal(err)
-	}
-
-	_, options, _, cliErr := parseInvocation(NewRegistry(), []string{
-		"orders", "pay", "--idempotency-key", "saved-test-action-1", "ord_test", "--payment-source-token", "@last.pi=pm_card_visa",
-	})
-	if cliErr != nil {
-		t.Fatal(cliErr)
-	}
-	request, cliErr := app.prepareRequest(context.Background(), command, options, resolved, "flint_test_test", "")
-	if cliErr != nil {
-		t.Fatal(cliErr)
-	}
-	raw := string(request.Body)
-	if !strings.Contains(raw, `"payment_intent_id":"pi_history"`) || strings.Contains(raw, "@last") {
-		t.Fatalf("order payment body did not resolve history map key: %s", raw)
 	}
 }
 
@@ -1588,31 +1458,6 @@ func minimalInvocation(t testing.TB, command *Command) []string {
 	return argv
 }
 
-func historyReferenceOptions(t *testing.T, registry *Registry, command *Command, argument Arg, reference string) Options {
-	t.Helper()
-	_, options, _, cliErr := parseInvocation(registry, minimalInvocation(t, command))
-	if cliErr != nil {
-		t.Fatalf("parse minimal %s invocation: %v", command.CanonicalName, cliErr)
-	}
-	if argument.Positional > 0 {
-		options.Positionals[argument.Positional-1] = reference
-	} else {
-		options.Raw[strings.TrimPrefix(argument.Flag, "--")] = []string{reference}
-	}
-	if command.CanonicalName == "payment-intents.create" && argument.Name == "order" {
-		delete(options.Raw, "amount")
-		delete(options.Raw, "currency")
-		delete(options.Raw, "payment-option")
-		delete(options.Raw, "transaction-purpose")
-	}
-	if command.CanonicalName == "payment-intents.confirm" {
-		// A credential flag selects its own credential_type; otherwise confirm
-		// continues with the attached payment source.
-		options.Input = "{}"
-	}
-	return options
-}
-
 func skipExhaustiveUnionFlag(command *Command, argument Arg) bool {
 	switch command.CanonicalName {
 	case "payment-intents.confirm":
@@ -1622,22 +1467,6 @@ func skipExhaustiveUnionFlag(command *Command, argument Arg) bool {
 		return slices.Contains([]string{"order_id", "invoice_id", "invoice_schedule_entry_id", "return_resolution_id", "subscription_plan_id", "type"}, argument.Name)
 	}
 	return false
-}
-
-func historyQualifierForPrefix(prefix string) string {
-	for qualifier, candidate := range historyQualifiers {
-		if candidate == prefix {
-			return qualifier
-		}
-	}
-	return ""
-}
-
-func resourceTypeForPrefix(prefix string) string {
-	if prefix == "" {
-		return "payment_intent"
-	}
-	return resourcePrefixes[prefix]
 }
 
 // Request matrices need a compatible synthetic credential for each route.

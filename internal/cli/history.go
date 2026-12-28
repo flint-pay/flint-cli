@@ -59,14 +59,6 @@ func buildResourcePrefixes() map[string]string {
 	return prefixes
 }
 
-var historyQualifiers = func() map[string]string {
-	qualifiers := map[string]string{}
-	for prefix := range resourcePrefixes {
-		qualifiers[strings.TrimSuffix(prefix, "_")] = prefix
-	}
-	return qualifiers
-}()
-
 type historyScope struct {
 	CredentialScope string
 	Profile         string
@@ -311,34 +303,6 @@ func classifyID(id string) (string, string) {
 		}
 	}
 	return "", ""
-}
-
-func (a *App) resolveHistoryRef(ref, expectedPrefix string, scope historyScope) (string, *CLIError) {
-	if !strings.HasPrefix(ref, "@last") {
-		return ref, nil
-	}
-	prefix := expectedPrefix
-	if qualifier, ok := strings.CutPrefix(ref, "@last."); ok {
-		var exists bool
-		prefix, exists = historyQualifiers[qualifier]
-		if !exists {
-			return "", usageError("INVALID_HISTORY_REFERENCE", "Unknown history qualifier: "+qualifier+".", "history")
-		}
-	}
-	if prefix == "" {
-		return "", usageError("AMBIGUOUS_HISTORY_REFERENCE", "This argument requires a prefix-qualified history reference such as @last.pi.", "history")
-	}
-	h, err := a.loadHistory()
-	if err != nil {
-		return "", &CLIError{ExitCode: ExitUsage, Type: errorTypeUsage, Code: "HISTORY_READ_FAILED", Message: err.Error(), Cause: err}
-	}
-	for _, e := range h.Entries {
-		if historyEntryMatchesScope(e, scope) && strings.HasPrefix(e.ID, prefix) {
-			return e.ID, nil
-		}
-	}
-	e := usageError("HISTORY_REFERENCE_NOT_FOUND", fmt.Sprintf("No recent %s resource exists for profile %s in %s. Run flint history.", prefix, scope.Profile, scope.Environment), "history")
-	return "", e
 }
 
 func historyEntryMatchesScope(entry HistoryEntry, scope historyScope) bool {

@@ -27,30 +27,29 @@ type BuildInfo struct {
 }
 
 type Arg struct {
-	ArrayEdit         string `json:"array_edit,omitempty"`
-	ShortcutTagPath   string `json:"shortcut_tag_path,omitempty"`
-	ShortcutTagValue  string `json:"shortcut_tag_value,omitempty"`
-	bodyGenerated     bool
-	Discriminator     string   `json:"discriminator,omitempty"`
-	InferenceHint     string   `json:"inference_hint,omitempty"`
-	Nullable          bool     `json:"nullable,omitempty"`
-	Variants          []string `json:"variants,omitempty"`
-	RequiredFor       []string `json:"required_for,omitempty"`
-	Name              string   `json:"name"`
-	Flag              string   `json:"flag,omitempty"`
-	Type              string   `json:"type"`
-	Enum              []string `json:"enum,omitempty"`
-	Required          bool     `json:"required"`
-	Description       string   `json:"description,omitempty"`
-	Positional        int      `json:"positional,omitempty"`
-	BodyPath          string   `json:"body_path,omitempty"`
-	Query             string   `json:"query,omitempty"`
-	Style             string   `json:"style,omitempty"`
-	Explode           *bool    `json:"explode,omitempty"`
-	Repeat            bool     `json:"repeatable,omitempty"`
-	Variadic          bool     `json:"variadic,omitempty"`
-	IDPrefix          string   `json:"id_prefix,omitempty"`
-	AcceptsHistoryRef bool     `json:"accepts_history_ref,omitempty"`
+	ArrayEdit        string `json:"array_edit,omitempty"`
+	ShortcutTagPath  string `json:"shortcut_tag_path,omitempty"`
+	ShortcutTagValue string `json:"shortcut_tag_value,omitempty"`
+	bodyGenerated    bool
+	Discriminator    string   `json:"discriminator,omitempty"`
+	InferenceHint    string   `json:"inference_hint,omitempty"`
+	Nullable         bool     `json:"nullable,omitempty"`
+	Variants         []string `json:"variants,omitempty"`
+	RequiredFor      []string `json:"required_for,omitempty"`
+	Name             string   `json:"name"`
+	Flag             string   `json:"flag,omitempty"`
+	Type             string   `json:"type"`
+	Enum             []string `json:"enum,omitempty"`
+	Required         bool     `json:"required"`
+	Description      string   `json:"description,omitempty"`
+	Positional       int      `json:"positional,omitempty"`
+	BodyPath         string   `json:"body_path,omitempty"`
+	Query            string   `json:"query,omitempty"`
+	Style            string   `json:"style,omitempty"`
+	Explode          *bool    `json:"explode,omitempty"`
+	Repeat           bool     `json:"repeatable,omitempty"`
+	Variadic         bool     `json:"variadic,omitempty"`
+	IDPrefix         string   `json:"id_prefix,omitempty"`
 }
 
 type Command struct {

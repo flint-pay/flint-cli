@@ -45,8 +45,6 @@ func (a *App) executeLicenseKeyFile(ctx context.Context, cmd *Command, opts Opti
 			return nil, e
 		}
 	}
-	// Resolve the pool once, including history references, so all batches use
-	// the same target even if local history changes during the import.
 	target := *cmd
 	target.OperationID, target.InputSchema = "", ""
 	req, e := a.prepareRequest(ctx, &target, opts, resolved, credential, baseURL)

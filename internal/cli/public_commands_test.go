@@ -26,7 +26,7 @@ func TestPublicVerificationArgumentsUseResourceIDPrefixes(t *testing.T) {
 			}
 			for _, argument := range publicAPIArguments("", operation) {
 				if argument.Name == "customer_verification_id" || argument.Name == "checkout_session_customer_verification_id" {
-					if argument.IDPrefix != scenario.prefix || !argument.AcceptsHistoryRef {
+					if argument.IDPrefix != scenario.prefix {
 						t.Fatalf("verification argument = %#v", argument)
 					}
 					return
@@ -37,7 +37,7 @@ func TestPublicVerificationArgumentsUseResourceIDPrefixes(t *testing.T) {
 	}
 }
 
-func TestVerificationCreateResponsesRecordHistoryAndResolveReferences(t *testing.T) {
+func TestVerificationCreateResponsesRecordHistory(t *testing.T) {
 	for _, scenario := range []struct {
 		name             string
 		createOperation  string
@@ -154,15 +154,12 @@ func TestVerificationCreateResponsesRecordHistoryAndResolveReferences(t *testing
 			if !found {
 				t.Fatalf("create response verification ID missing from history: %#v", history)
 			}
-			for _, ref := range []string{"@last", "@last." + strings.SplitN(scenario.id, "_", 2)[0]} {
-				args := append(append([]string(nil), positionals...), ref)
-				run(confirm, args, `{"code":"123456"}`)
-				if !scenario.checkout {
-					link, _ := registry.ByName("customers.link-guest-purchases")
-					run(link, []string{"cus_test", "--customer-verification-id", ref}, "")
-				}
+			run(confirm, append(positionals, scenario.id), `{"code":"123456"}`)
+			if !scenario.checkout {
+				link, _ := registry.ByName("customers.link-guest-purchases")
+				run(link, []string{"cus_test", "--customer-verification-id", scenario.id}, "")
 			}
-			if confirmCalls != 2 || (!scenario.checkout && linkCalls != 2) {
+			if confirmCalls != 1 || (!scenario.checkout && linkCalls != 1) {
 				t.Fatalf("confirm calls = %d, link calls = %d", confirmCalls, linkCalls)
 			}
 		})

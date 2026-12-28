@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestArrayEditsMergeNoopAndConflict(t *testing.T) {
@@ -183,33 +182,6 @@ func TestArrayEditsInventoryAndReplacementHelp(t *testing.T) {
 	t.Logf("%d add/remove flags", count)
 	if !arrayContains([]any{json.Number("1.0")}, int64(1)) {
 		t.Fatal("numeric item identity differs")
-	}
-}
-
-func TestArrayEditsResolveIDHistory(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "GET" || r.URL.Path != "/v1/payment-links/pl_test" {
-			t.Errorf("unexpected read %s %s", r.Method, r.URL.Path)
-		}
-		fmt.Fprint(w, `{"data":{"version":3,"delivery_method_ids":["dmet_existing"]}}`)
-	}))
-	defer server.Close()
-	app, _, _ := testApp(t, server.URL)
-	resolved := ResolvedConfig{ProfileName: "default", Environment: "sandbox"}
-	if err := app.saveHistory(History{Entries: []HistoryEntry{{ID: "dmet_history", ResourceType: "delivery_method", Profile: "default", Environment: "sandbox", CreatedAt: time.Now()}}}); err != nil {
-		t.Fatal(err)
-	}
-	cmd, opts, _, e := parseInvocation(app.Registry, []string{"payment-links", "update", "pl_test", "--add-delivery-method-ids", "@last.dmet"})
-	if e != nil {
-		t.Fatal(e)
-	}
-	req, e := app.prepareRequest(context.Background(), cmd, opts, resolved, "", server.URL)
-	if e != nil {
-		t.Fatal(e)
-	}
-	got := req.BodyValue["delivery_method_ids"]
-	if !reflect.DeepEqual(got, []any{"dmet_existing", "dmet_history"}) {
-		t.Fatal(got)
 	}
 }
 

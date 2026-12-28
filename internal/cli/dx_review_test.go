@@ -165,10 +165,10 @@ func TestIntegerFlagErrorExplainsMinorUnits(t *testing.T) {
 	}
 }
 
-func TestHelpShowsPositionalsHistoryRefsAndTopics(t *testing.T) {
+func TestHelpShowsPositionalsAndTopics(t *testing.T) {
 	app, stdout, _ := testApp(t, "")
 	app.Run([]string{"payment-intents", "get", "--help"})
-	if !strings.Contains(stdout.String(), "flint payment-intents get <payment_intent_id> [flags]") || !strings.Contains(stdout.String(), "@last.pi") {
+	if !strings.Contains(stdout.String(), "flint payment-intents get <payment_intent_id> [flags]") || strings.Contains(stdout.String(), "@last") {
 		t.Fatalf("help=%s", stdout)
 	}
 	app, stdout, _ = testApp(t, "")

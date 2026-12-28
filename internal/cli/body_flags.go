@@ -103,7 +103,7 @@ func buildBodyArguments(operation openAPIOperation, existing []Arg) []Arg {
 			idName = strings.TrimSuffix(idName, "s")
 		}
 		arg.IDPrefix = publicResourceIDPrefixes[idName]
-		arg.AcceptsHistoryRef = arg.IDPrefix != "" || isPublicResourceID(idName)
+
 		if globalFlags[strings.TrimPrefix(arg.Flag, "--")] {
 			arg.Flag = "--body-" + strings.ReplaceAll(name, "_", "-")
 		}

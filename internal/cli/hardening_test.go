@@ -623,9 +623,8 @@ func TestHistoryRecordingIsDeterministicAndDeduplicated(t *testing.T) {
 	if err := app.recordHistory(value, "payment-intents.get", scope); err != nil {
 		t.Fatal(err)
 	}
-	resolved, resolveErr := app.resolveHistoryRef("@last.pi", "", scope)
-	if resolveErr != nil || resolved != "pi_z" {
-		t.Fatalf("primary history reference = %q, %v", resolved, resolveErr)
+	if history, err := app.loadHistory(); err != nil || len(history.Entries) != 2 || history.Entries[0].ID != "pi_z" {
+		t.Fatalf("history = %v, %v", history, err)
 	}
 	instant = instant.Add(time.Minute)
 	if err := app.recordHistory(map[string]any{"data": map[string]any{"id": "pi_a"}}, "payment-intents.get", scope); err != nil {
@@ -651,11 +650,9 @@ func TestWebhookDeliveryHistoryUsesExactSandboxScope(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	if resolved, resolveErr := app.resolveHistoryRef("@last.wdel", "", first); resolveErr != nil || resolved != "wdel_123" {
-		t.Fatalf("delivery history reference = %q, %v", resolved, resolveErr)
-	}
-	if resolved, resolveErr := app.resolveHistoryRef("@last", "wdel_", second); resolveErr == nil || resolved != "" {
-		t.Fatalf("cross-sandbox history reference = %q, %v", resolved, resolveErr)
+	history, err := app.loadHistory()
+	if err != nil || len(history.Entries) != 1 || history.Entries[0].ID != "wdel_123" || !historyEntryMatchesScope(history.Entries[0], first) || historyEntryMatchesScope(history.Entries[0], second) {
+		t.Fatalf("history = %v, %v", history, err)
 	}
 }
 

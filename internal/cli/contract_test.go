@@ -70,11 +70,6 @@ func TestRegistryContract(t *testing.T) {
 				t.Errorf("%s sensitive=%t, want %t from route class %q", cmd.Name, cmd.Sensitive, wantSensitive, operation.FlintRouteClass)
 			}
 		}
-		for _, arg := range cmd.Arguments {
-			if arg.IDPrefix != "" && !arg.AcceptsHistoryRef {
-				t.Errorf("%s %s does not accept history references", cmd.Name, arg.Name)
-			}
-		}
 		metadata := strings.ToLower(cmd.Name + " " + cmd.Description + " " + strings.Join(cmd.Examples, " "))
 		// Verbatim request examples retain public provider-qualified fields.
 		if strings.Contains(strings.ToLower(cmd.Name+" "+cmd.Description), "stripe") {
@@ -485,29 +480,27 @@ func TestClientDryRunPerformsNoNetworkRequest(t *testing.T) {
 	}
 }
 
-func TestHistoryReferenceResolvesBeforeRequest(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/v1/auth-context" {
-			fmt.Fprint(w, authContextJSON("sandbox"))
-			return
+func TestRemovedHistoryReferencesFailBeforeAnyRequest(t *testing.T) {
+	app, out, _ := testApp(t, "http://127.0.0.1:1")
+	app.HTTPClient = &http.Client{Transport: listenRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		t.Fatalf("unexpected request to %s", r.URL.Path)
+		return nil, nil
+	})}
+	for _, args := range [][]string{
+		{"orders", "get", "@last"},
+		{"resource-timelines", "get", "@last.pi"},
+		{"orders", "list", "--order-id", "ord_explicit,@last.ord"},
+		{"refunds", "create", "--payment-intent-id=@last.pi"},
+		{"payment-links", "update", "pl_test", "--add-delivery-method-ids", "@last.dmet"},
+		{"orders", "pay", "ord_test", "--payment-source-token", "@last.pi=pm_fixture"},
+		{"listen", "--webhook-endpoint-id", "@last.whep"},
+		{"listen", "--cursor", "@last"},
+		{"license-key-pools", "add-keys", "@last", "--file", "keys.csv"},
+	} {
+		exit, body := runJSON(t, app, out, args...)
+		if exit != ExitUsage || lookupPathValue(body, "error.code") != "HISTORY_REFERENCE_REMOVED" || !strings.Contains(out.String(), "Pass the resource ID") {
+			t.Errorf("%v: exit=%d %s", args, exit, out)
 		}
-		if r.URL.Path != "/v1/orders/ord_123" {
-			t.Errorf("resolved path=%s", r.URL.Path)
-		}
-		fmt.Fprint(w, `{"data":{"order":{"order_id":"ord_123","status":"open"}}}`)
-	}))
-	defer server.Close()
-	app, stdout, stderr := testApp(t, server.URL)
-	if err := app.saveHistory(History{Entries: []HistoryEntry{{
-		ID: "ord_123", ResourceType: "order", Command: "orders.create",
-		Profile: "default", Environment: "sandbox", MerchantID: "mer_123", SandboxID: "test_123", CreatedAt: time.Now(),
-	}}}); err != nil {
-		t.Fatal(err)
-	}
-	exit := app.Run([]string{"orders", "get", "@last", "--output", "json"})
-	if exit != 0 {
-		t.Fatalf("exit=%d stdout=%s stderr=%s", exit, stdout, stderr)
 	}
 }
 

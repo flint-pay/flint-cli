@@ -107,7 +107,6 @@ func (a *App) prepareRequest(ctx context.Context, cmd *Command, opts Options, re
 	req.OriginalInput = inputBody
 	overridden := map[string]bool{}
 	for _, arg := range cmd.Arguments {
-		// Query arrays and their history references are normalized together below.
 		if arg.Query != "" || arg.ArrayEdit != "" {
 			continue
 		}
@@ -131,17 +130,6 @@ func (a *App) prepareRequest(ctx context.Context, cmd *Command, opts Options, re
 				if e := validateIDPrefix(value, arg); e != nil {
 					return req, e
 				}
-			}
-			if arg.AcceptsHistoryRef && strings.HasPrefix(value, "@last") {
-				resolvedID, e := a.resolveHistoryRef(value, arg.IDPrefix, historyScopeFromResolved(resolved))
-				if e != nil {
-					return req, e
-				}
-				if opts.Debug {
-					fmt.Fprintf(a.Stderr, "debug: resolved %s to %s\n", value, resolvedID)
-				}
-				value = resolvedID
-				values[i] = value
 			}
 			if arg.Positional > 0 {
 				req.Path = strings.Replace(req.Path, "{"+arg.Name+"}", url.PathEscape(value), 1)
@@ -203,7 +191,7 @@ func (a *App) prepareRequest(ctx context.Context, cmd *Command, opts Options, re
 		}
 	}
 
-	if e := a.prepareArrayEdits(ctx, cmd, opts, resolved, key, baseURL, body, &req); e != nil {
+	if e := a.prepareArrayEdits(ctx, cmd, opts, key, baseURL, body, &req); e != nil {
 		return req, e
 	}
 	for field := range overridden {
@@ -227,13 +215,6 @@ func (a *App) prepareRequest(ctx context.Context, cmd *Command, opts Options, re
 				if e := validateIDPrefix(value, arg); e != nil {
 					return req, e
 				}
-			}
-			if arg.AcceptsHistoryRef && strings.HasPrefix(value, "@last") {
-				resolvedID, e := a.resolveHistoryRef(value, arg.IDPrefix, historyScopeFromResolved(resolved))
-				if e != nil {
-					return req, e
-				}
-				value = resolvedID
 			}
 			if arg.Type == "time" {
 				location := time.UTC
@@ -283,7 +264,7 @@ func (a *App) prepareRequest(ctx context.Context, cmd *Command, opts Options, re
 	}
 
 	if cmd.CanonicalName != "api" && cmd.OperationID == "payOrder" {
-		if e := a.prepareOrderPayment(ctx, body, cmd, opts, resolved, key, baseURL, req.Path); e != nil {
+		if e := a.prepareOrderPayment(ctx, body, opts, key, baseURL, req.Path); e != nil {
 			return req, e
 		}
 	}
@@ -588,7 +569,7 @@ func replaceSlice(root map[string]any, path string, value []any) error {
 }
 
 func validateIDPrefix(value string, arg Arg) *CLIError {
-	if strings.HasPrefix(value, arg.IDPrefix) || strings.HasPrefix(value, "@last") {
+	if strings.HasPrefix(value, arg.IDPrefix) {
 		return nil
 	}
 	for _, prefix := range publicResourceIDPrefixes {
@@ -599,7 +580,7 @@ func validateIDPrefix(value string, arg Arg) *CLIError {
 	return nil
 }
 
-func (a *App) prepareOrderPayment(ctx context.Context, body map[string]any, cmd *Command, opts Options, resolved ResolvedConfig, key, baseURL, path string) *CLIError {
+func (a *App) prepareOrderPayment(ctx context.Context, body map[string]any, opts Options, key, baseURL, path string) *CLIError {
 	values := opts.Raw["payment-source-token"]
 	if len(values) == 0 {
 		return nil
@@ -627,12 +608,6 @@ func (a *App) prepareOrderPayment(ctx context.Context, body map[string]any, cmd 
 			}
 			intentID = resolvedID
 			token = entry
-		} else if strings.HasPrefix(intentID, "@last") {
-			v, e := a.resolveHistoryRef(intentID, "pi_", historyScopeFromResolved(resolved))
-			if e != nil {
-				return e
-			}
-			intentID = v
 		}
 		if !strings.HasPrefix(intentID, "pi_") {
 			return usageError("INVALID_PAYMENT_INTENT_ID", "--payment-source-token map keys must be payment intent IDs.", "payment_source_token")

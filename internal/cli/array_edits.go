@@ -86,7 +86,7 @@ func hasArrayEdits(cmd *Command, opts Options) bool {
 	return false
 }
 
-func (a *App) prepareArrayEdits(ctx context.Context, cmd *Command, opts Options, resolved ResolvedConfig, key, baseURL string, body map[string]any, req *preparedRequest) *CLIError {
+func (a *App) prepareArrayEdits(ctx context.Context, cmd *Command, opts Options, key, baseURL string, body map[string]any, req *preparedRequest) *CLIError {
 	if !hasArrayEdits(cmd, opts) {
 		return nil
 	}
@@ -118,13 +118,6 @@ func (a *App) prepareArrayEdits(ctx context.Context, cmd *Command, opts Options,
 				if e := validateIDPrefix(value, arg); e != nil {
 					return e
 				}
-			}
-			if arg.AcceptsHistoryRef && strings.HasPrefix(value, "@last") {
-				id, e := a.resolveHistoryRef(value, arg.IDPrefix, historyScopeFromResolved(resolved))
-				if e != nil {
-					return e
-				}
-				value = id
 			}
 			converted, err := convertValue(value, arg.Type)
 			if err != nil {
