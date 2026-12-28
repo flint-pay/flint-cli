@@ -19,6 +19,8 @@ type commandDescription struct {
 	Method            string                    `json:"method,omitempty"`
 	Path              string                    `json:"path,omitempty"`
 	Required          []string                  `json:"required"`
+	RequiredQuery     []string                  `json:"required_query_parameters,omitempty"`
+	OptionalQuery     []string                  `json:"optional_query_parameters,omitempty"`
 	RequiredHeaders   []string                  `json:"required_headers,omitempty"`
 	RequiredEnv       []string                  `json:"required_environment,omitempty"`
 	BodyMediaType     string                    `json:"body_media_type,omitempty"`
@@ -88,7 +90,6 @@ func describeCommand(cmd *Command, id string) (commandDescription, error) {
 			OperationID: id, Method: d.Method, APIPath: d.Path,
 			InputSchema: requestSchemaName(operation.RequestBody), Security: operation.Security,
 			AuthRequired: metadataAuthRequired(operation.Security),
-			Arguments:    publicAPIArguments(d.Path, operation),
 		}
 		if cmd.AuthRequired {
 			d.Environment = EnvironmentAffinityMerchant
@@ -125,10 +126,22 @@ func describeCommand(cmd *Command, id string) (commandDescription, error) {
 	}
 
 	for _, parameter := range operation.Parameters {
+		name, _ := parameter["name"].(string)
+		if raw {
+			switch parameter["in"] {
+			case "path":
+				d.Required = append(d.Required, "<"+name+">")
+			case "query":
+				if parameter["required"] == true {
+					d.RequiredQuery = append(d.RequiredQuery, name)
+				} else {
+					d.OptionalQuery = append(d.OptionalQuery, name)
+				}
+			}
+		}
 		if parameter["required"] != true || parameter["in"] != "header" {
 			continue
 		}
-		name, _ := parameter["name"].(string)
 		d.RequiredHeaders = append(d.RequiredHeaders, name)
 		if name == challengeTokenHeader {
 			d.RequiredEnv = append(d.RequiredEnv, challengeTokenEnvironment)
@@ -144,6 +157,18 @@ func describeCommand(cmd *Command, id string) (commandDescription, error) {
 			credential := buyerCredentialName(cmd)
 			if operation.FlintAudience == "flint_hosted" {
 				credential = "Flint-hosted customer session token"
+			} else if !raw {
+				// Some buyer routes accept either a customer session or an invoice token.
+				example := credential
+				for _, requirement := range cmd.Security {
+					if _, ok := requirement["CustomerSessionBearer"]; ok && credential != "customer session secret" {
+						example = "customer session secret"
+						credential = example + " or " + credential
+						break
+					}
+				}
+				d.Example = "FLINT_ACCESS_TOKEN=replace-with-" + strings.ReplaceAll(example, " ", "-") + " " + d.Example
+				credential = "buyer credential, " + credential
 			}
 			d.RequiredEnv = append(d.RequiredEnv, "FLINT_ACCESS_TOKEN")
 			d.Required = append(d.Required, "FLINT_ACCESS_TOKEN ("+credential+")")
@@ -151,22 +176,32 @@ func describeCommand(cmd *Command, id string) (commandDescription, error) {
 			d.Required = append(d.Required, "Flint credential")
 		}
 	}
+	var bodyProperties map[string]any
 	if commandHasRequestBody(cmd) {
+		media, schema := requestContentSchema(operation.RequestBody)
+		view, err := argumentReader().Resolve(schema, "")
+		if err != nil {
+			return d, err
+		}
 		d.BodyRequired = operation.RequestBody["required"] == true
-		d.BodyMediaType, _ = requestContentSchema(operation.RequestBody)
-		d.RequiredBody = requiredBodyFields(cmd)
-		if d.BodyMediaType == "application/x-www-form-urlencoded" {
-			if variants := commandRequestUnion(cmd).view.Variants; variants != nil {
-				d.BodyVariants = variants.Requires
-			}
+		d.BodyMediaType = media
+		d.RequiredBody = slices.Sorted(slices.Values(mcpSchemaStrings(view.Schema["required"])))
+		if media == "application/x-www-form-urlencoded" && view.Variants != nil {
+			d.BodyVariants = view.Variants.Requires
 		}
-		if d.Command != "" {
-			d.KeyFlags = append(d.KeyFlags, "--input JSON")
-			d.BodyNotes = "Only top-level unconditional body fields are listed. See flint schema input " + cmd.Name + " for nested and conditional requirements."
-		} else {
-			d.KeyFlags = append(d.KeyFlags, "--input JSON")
+		d.KeyFlags = append(d.KeyFlags, "--input JSON")
+		if raw {
+			bodyProperties, _ = view.Schema["properties"].(map[string]any)
 			d.BodyNotes = "Pass a JSON object to --input. Flint encodes form requests for you. Check the API contract for additional conditional requirements."
+		} else {
+			d.BodyNotes = "Only top-level unconditional body fields are listed. See flint schema input " + cmd.Name + " for nested and conditional requirements."
 		}
+	}
+	if raw {
+		slices.Sort(d.RequiredQuery)
+		slices.Sort(d.OptionalQuery)
+		err := d.rawExample(operation, bodyProperties)
+		return d, err
 	}
 	const maxExtraFlags = 4
 	for _, arg := range cmd.Arguments {
@@ -175,11 +210,6 @@ func describeCommand(cmd *Command, id string) (commandDescription, error) {
 			continue
 		}
 		d.KeyFlags = append(d.KeyFlags, arg.Flag)
-	}
-	if raw {
-		if err := d.rawExample(operation); err != nil {
-			return d, err
-		}
 	}
 	return d, nil
 }
@@ -278,7 +308,7 @@ func (d *commandDescription) applyExecutionExceptions(cmd *Command) {
 		d.Required = append(d.Required, "<event_type> (unless --list)", "sandbox credential (unless --list)")
 		d.KeyFlags = append(d.KeyFlags, "--list", "--dry-run=client", "--for DURATION")
 	case "history":
-		d.ConfirmWhen = "Only when clearing saved history with --clear."
+		d.ConfirmWhen = "In non-interactive mode, --clear requires --confirm."
 	case "auth.logout":
 		d.ConfirmWhen = "Before revoking the session and deleting the active profile."
 		d.Irreversible = true
@@ -293,13 +323,16 @@ func (d *commandDescription) applyExecutionExceptions(cmd *Command) {
 	case "signup":
 		d.Idempotency = "internal"
 		d.IdempotencyRule = "Flint supplies keys for signup writes."
+	case "schema.input":
+		d.Effect = "read"
+		d.Purpose = "Print the JSON Schema for a command's request body, or its documented body with --example"
 	case "version", "completion", "__complete", "config.get", "config.validate", "help", "help.search", "support.open", "context.list",
-		"schema.commands", "schema.command", "schema.input", "schema.output", "schema.errors", "schema.events", "describe":
+		"schema.commands", "schema.command", "schema.output", "schema.errors", "schema.events", "describe":
 		d.Effect = "read"
 	}
 }
 
-func (d *commandDescription) rawExample(op openAPIOperation) error {
+func (d *commandDescription) rawExample(op openAPIOperation, props map[string]any) error {
 	path := d.Path
 	query := url.Values{}
 	for _, param := range op.Parameters {
@@ -324,12 +357,6 @@ func (d *commandDescription) rawExample(op openAPIOperation) error {
 	}
 	parts := []string{"flint", "api", strings.ToLower(d.Method), quoteRemediationArgument(path)}
 	if d.BodyMediaType != "" {
-		_, schema := requestContentSchema(op.RequestBody)
-		resolved, err := argumentReader().Resolve(schema, "")
-		if err != nil {
-			return err
-		}
-		props, _ := resolved.Schema["properties"].(map[string]any)
 		body := map[string]string{}
 		for _, field := range d.RequiredBody {
 			node, _ := props[field].(map[string]any)
@@ -391,6 +418,12 @@ func (d commandDescription) text() string {
 	fmt.Fprintln(&out, d.Purpose)
 	if len(d.Required) > 0 {
 		fmt.Fprintln(&out, "Required", strings.Join(d.Required, ", "))
+	}
+	if len(d.RequiredQuery) > 0 {
+		fmt.Fprintln(&out, "Required query parameters", strings.Join(d.RequiredQuery, ", "))
+	}
+	if len(d.OptionalQuery) > 0 {
+		fmt.Fprintln(&out, "Other query parameters", strings.Join(d.OptionalQuery, ", "))
 	}
 	if d.BodyRequired && len(d.RequiredBody) == 0 {
 		fmt.Fprintln(&out, "Request body required.")

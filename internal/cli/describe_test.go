@@ -3,7 +3,10 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"net/http"
+	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -74,29 +77,13 @@ func TestDescribeFlagsMatchExecution(t *testing.T) {
 		return nil, nil
 	})}
 	for _, cmd := range app.Registry.Commands {
-		d, _, err := describeOperation(cmd.OperationID)
+		d, err := describeCommand(cmd, cmd.OperationID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		d.Environment = cmd.EnvironmentAffinity
-		d.describeSafety(cmd)
+		checkDescribeFlags(t, app.Registry, cmd, d)
 		if cmd.Mutation && d.Effect != "write" {
 			t.Errorf("%s has write effects but describes %s", cmd.Name, d.Effect)
-		}
-		confirm := slices.Contains(d.KeyFlags, "--confirm")
-		if confirm || slices.Contains(d.KeyFlags, "--idempotency-key KEY") && cmd.CanonicalName != "api" {
-			for _, flag := range d.KeyFlags {
-				name := strings.TrimPrefix(strings.Fields(flag)[0], "--")
-				if name != "confirm" && name != "idempotency-key" || cmd.CanonicalName == "api" {
-					continue
-				}
-				opts := defaultOptions()
-				opts.Raw[name] = []string{"true"}
-				opts.Clear = cmd.CanonicalName == "history"
-				if e := validateOptions(cmd, &opts, false); e != nil && e.Code == "UNSUPPORTED_FLAG" && strings.HasPrefix(e.Message, "--"+name) {
-					t.Errorf("%s advertises unsupported %s: %v", cmd.Name, flag, e)
-				}
-			}
 		}
 		if cmd.Local || cmd.OperationID == "" {
 			continue
@@ -166,6 +153,18 @@ func TestDescribeCompositeAndRawInputs(t *testing.T) {
 		}
 		return value.Data
 	}
+	if history := describe("history"); !strings.Contains(history.ConfirmWhen, "--clear requires --confirm") {
+		t.Fatal(history.text())
+	}
+	if pay := describe("orders.pay"); !strings.Contains(pay.text(), "Required body fields action") {
+		t.Fatal(pay.text())
+	}
+	preview := describe("previewPartnerInstallAuthorization")
+	if !slices.Equal(preview.RequiredQuery, []string{"client_id", "mode", "redirect_uri"}) ||
+		!slices.Contains(preview.OptionalQuery, "code_challenge") ||
+		!strings.Contains(preview.text(), "Required query parameters client_id, mode, redirect_uri") {
+		t.Fatal(preview.text())
+	}
 	invoice := describe("invoices.create")
 	if invoice.Irreversible || !strings.Contains(invoice.ConfirmWhen, "issue or scheduled_issue_at") ||
 		!createsUnscheduledInvoiceDraft(&Command{OperationID: "createInvoice"}, preparedRequest{BodyValue: map[string]any{}}) {
@@ -193,7 +192,8 @@ func TestDescribeCompositeAndRawInputs(t *testing.T) {
 		{"revokeOAuthToken", "/v1/oauth/revoke", []string{"token"}},
 	} {
 		d := describe(tc.id)
-		if !slices.Equal(d.RequiredBody, tc.required) || !strings.HasPrefix(d.Example, "flint api post "+tc.route+" --input '") {
+		if !slices.Equal(d.RequiredBody, tc.required) || !strings.Contains(d.text(), "Required form fields "+strings.Join(tc.required, ", ")) ||
+			!strings.HasPrefix(d.Example, "flint api post "+tc.route+" --input '") {
 			t.Fatalf("%s: %+v", tc.id, d)
 		}
 		prefix := "flint api post " + tc.route + " --input '"
@@ -201,6 +201,185 @@ func TestDescribeCompositeAndRawInputs(t *testing.T) {
 		t.Setenv("FLINT_API_KEY", "")
 		if code := app.Run([]string{"api", "post", tc.route, "--input", body, "--dry-run=client", "--output", "json"}); code != ExitOK {
 			t.Fatalf("%s example exited %d: %s", tc.id, code, stdout)
+		}
+	}
+}
+
+func TestDescribeBuyerExamples(t *testing.T) {
+	app, stdout, stderr := testApp(t, "http://127.0.0.1:1")
+	app.HTTPClient = &http.Client{Transport: listenRoundTripFunc(func(*http.Request) (*http.Response, error) {
+		t.Fatal("buyer dry run sent a request")
+		return nil, nil
+	})}
+	for _, cmd := range app.Registry.Commands {
+		if cmd.Audience != "buyer" {
+			continue
+		}
+		d, err := describeCommand(cmd, cmd.OperationID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(d.RequiredEnv, "FLINT_ACCESS_TOKEN") || !strings.Contains(d.text(), "FLINT_ACCESS_TOKEN (buyer credential") ||
+			!strings.HasPrefix(d.Example, "FLINT_ACCESS_TOKEN=replace-with-") {
+			t.Errorf("%s: missing buyer credential in %s", cmd.Name, d.text())
+		}
+		for _, requirement := range cmd.Security {
+			for scheme := range requirement {
+				name := map[string]string{
+					"CustomerSessionBearer":    "customer session secret",
+					"CheckoutSessionBearer":    "checkout session token",
+					"InvoiceAccessTokenBearer": "invoice access token",
+				}[scheme]
+				if name == "" || !strings.Contains(strings.Join(d.Required, " "), name) {
+					t.Errorf("%s: missing %s in %v", cmd.Name, scheme, d.Required)
+				}
+			}
+		}
+		if !cmd.Mutation {
+			continue
+		}
+		words := mcpFallbackWords(d.Example)
+		if !slices.Contains(words, "--dry-run=client") {
+			t.Fatalf("%s: expected a client dry run, got %q", cmd.Name, d.Example)
+		}
+		useExhaustiveCredential(t, cmd)
+		stdout.Reset()
+		stderr.Reset()
+		if code := app.Run(words[slices.Index(words, "flint")+1:]); code != ExitOK {
+			t.Errorf("%s example exited %d: %s %s", cmd.Name, code, stdout, stderr)
+		}
+	}
+}
+
+var describedFlag = regexp.MustCompile(`--[a-z][a-z0-9-]*`)
+
+func checkDescribeFlags(t *testing.T, registry *Registry, cmd *Command, d commandDescription) {
+	t.Helper()
+	// The example can include an environment assignment or shell redirection.
+	words := mcpFallbackWords(d.Example)
+	args := words[slices.Index(words, "flint")+1:]
+	if i := slices.Index(args, "<"); i >= 0 {
+		args = args[:i]
+	}
+	parsed, options, _, err := parseInvocation(registry, args)
+	if err != nil || parsed == nil || parsed.CanonicalName != cmd.CanonicalName {
+		t.Errorf("%s: cannot parse example %q as %s: %v", d.OperationID, d.Example, cmd.Name, err)
+		return
+	}
+	// The generic api example is a read. Use a write for its mutation flags.
+	if d.Command == "flint api" {
+		args = []string{"api", "post", "/v1/refunds"}
+	}
+	for _, flag := range describedFlag.FindAllString(d.text(), -1) {
+		name := flag[2:]
+		if len(options.Raw[name]) > 0 {
+			continue // Already exercised in the example.
+		}
+		value := "true"
+		for _, arg := range cmd.Arguments {
+			if arg.Flag == flag {
+				value = exhaustiveArgumentValues(arg)[0]
+			}
+		}
+		switch flag {
+		case "--max-events", "--page-size":
+			value = "1"
+		case "--for":
+			value = "1s"
+		case "--dry-run":
+			value = "client"
+		}
+		argv := append(slices.Clone(args), flag+"="+value)
+		if cmd.Name == "history" && flag == "--confirm" {
+			argv = append(argv, "--clear")
+		}
+		got, opts, _, e := parseInvocation(registry, argv)
+		if e != nil || got == nil || got.CanonicalName != cmd.CanonicalName || len(opts.Raw[name]) == 0 {
+			t.Errorf("%s %s advertises %s but %v failed: %v", cmd.Name, d.OperationID, flag, argv, e)
+		}
+	}
+}
+
+func TestDescribeEveryOperation(t *testing.T) {
+	// Read the source directly, without the catalog, schema reader or CLI
+	// argument inference. Count each field at most once per alternative.
+	type schema struct {
+		Ref                 string `json:"$ref"`
+		Required            []string
+		AllOf, OneOf, AnyOf []schema
+	}
+	var doc struct {
+		Components struct{ Schemas map[string]schema }
+		Paths      map[string]map[string]struct {
+			OperationID string
+			RequestBody struct {
+				Content map[string]struct{ Schema schema }
+			}
+		}
+	}
+	source, err := os.ReadFile("../spec/openapi.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(source, &doc); err != nil {
+		t.Fatal(err)
+	}
+	var required func(schema) map[string]bool
+	required = func(s schema) map[string]bool {
+		fields := map[string]bool{}
+		for _, name := range s.Required {
+			fields[name] = true
+		}
+		if s.Ref != "" {
+			target, ok := doc.Components.Schemas[strings.TrimPrefix(s.Ref, "#/components/schemas/")]
+			if !ok {
+				t.Fatalf("unknown reference %s", s.Ref)
+			}
+			maps.Copy(fields, required(target))
+		}
+		for _, part := range s.AllOf {
+			maps.Copy(fields, required(part))
+		}
+		for _, branches := range [][]schema{s.OneOf, s.AnyOf} {
+			count := map[string]int{}
+			for _, branch := range branches {
+				for name := range required(branch) {
+					count[name]++
+				}
+			}
+			for name, n := range count {
+				if n == len(branches) {
+					fields[name] = true
+				}
+			}
+		}
+		return fields
+	}
+
+	app, stdout, _ := testApp(t, "http://127.0.0.1:1")
+	api, _ := app.Registry.ByName("api")
+	for _, methods := range doc.Paths {
+		for _, op := range methods {
+			stdout.Reset()
+			if exit := app.Run([]string{"describe", op.OperationID, "-o", "json"}); exit != ExitOK {
+				t.Fatalf("%s exited %d: %s", op.OperationID, exit, stdout)
+			}
+			var result struct{ Data commandDescription }
+			if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+			d := result.Data
+			media, ok := op.RequestBody.Content[d.BodyMediaType]
+			if !ok && len(op.RequestBody.Content) != 0 {
+				t.Errorf("%s: missing or unknown body media type %q", op.OperationID, d.BodyMediaType)
+			}
+			want := slices.Sorted(maps.Keys(required(media.Schema)))
+			if d.OperationID != op.OperationID || !slices.Equal(d.RequiredBody, want) {
+				t.Errorf("%s: described %s required fields %v, want %v", op.OperationID, d.OperationID, d.RequiredBody, want)
+			}
+			if d.Command == "" {
+				checkDescribeFlags(t, app.Registry, api, d)
+			}
 		}
 	}
 }
