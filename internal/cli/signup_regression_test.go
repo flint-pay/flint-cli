@@ -169,7 +169,10 @@ func TestSignupTransportFailureReplaysBeforeCorrectCode(t *testing.T) {
 							t.Fatalf("request was not replayed: key=%q code=%q", key, code)
 						}
 						replayed++
-						w.Header().Set("Idempotency-Replayed", "true")
+						if code == "123456" {
+							// Only a stored success is a replay. A wrong code is checked again.
+							w.Header().Set("Idempotency-Replayed", "true")
+						}
 					}
 					if code != "123456" {
 						signupFlowReject(w, "verification_code")

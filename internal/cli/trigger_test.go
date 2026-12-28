@@ -84,6 +84,10 @@ func TestTriggerRecipesMatchEmbeddedSpec(t *testing.T) {
 						t.Errorf("%s: %v, details: %v", step.Name, e, e.Details)
 					}
 				}
+				// Flint returns the checkout token only for a headless session.
+				if _, ok := step.Secrets["checkout_auth_token"]; ok && step.Body["surface"] != "headless" {
+					t.Errorf("%s reads checkout_auth_token from a session that isn't headless", step.Name)
+				}
 				for _, outputs := range []map[string]string{step.Outputs, step.Secrets} {
 					for _, path := range outputs {
 						if !outputSchemaDeclaresPath(command, strings.TrimPrefix(strings.TrimPrefix(path, "data."), "0.")) {

@@ -360,10 +360,11 @@ func (a *App) verifySignupAttempt(profile string, pending *SignupChallenge, code
 		}
 		body, _ := json.Marshal(map[string]any{"verification_token": current.VerificationToken, "verification_code": current.VerificationCode})
 		response, verificationErr = a.signupRequestAfter(prior, current.BaseURL, "", http.MethodPost, "/v1/onboarding/verify-email", body, current.VerificationKey, opts)
-		// A replay can tell us which code was rejected even when the API
-		// cannot rule out other effects (such as consuming an attempt).
+		// The server checks the code on every call, so an answer that refuses
+		// the resent code settles it, even though the lost attempt can still
+		// have used up one of the tries. It carries no replay header.
 		confirmed := verificationErr == nil || !verificationErr.unanswered
-		if !confirmed && replayedCode != "" && verificationErr.replayRefused {
+		if !confirmed && replayedCode != "" && verificationErr.apiError != nil {
 			incorrect, expired := signupVerificationFailure(verificationErr)
 			confirmed = incorrect || expired || signupAttemptsExhausted(verificationErr)
 		}

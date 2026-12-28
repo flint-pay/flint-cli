@@ -703,7 +703,6 @@ func apiErrorFromResponse(resp *apiResponse) *CLIError {
 	if m, ok := resp.Value.(map[string]any); ok {
 		if raw, ok := m["error"].(map[string]any); ok {
 			e.apiError = cloneErrorJSON(raw).(map[string]any)
-			e.replayRefused = idempotencyReplayed(resp.Headers) && flintErrorEnvelope(resp.Value, resp.Status) != nil
 			if v, ok := raw["type"].(string); ok {
 				e.Type = v
 			}

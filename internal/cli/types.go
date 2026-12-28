@@ -204,7 +204,6 @@ type CLIError struct {
 	apiError       map[string]any // Immutable decoded API error, separate from terminal diagnostics.
 	idempotencyKey string
 	unanswered     bool
-	replayRefused  bool
 	retryCommand   string
 	requestSent    bool // The request reached, or may have reached, the transport.
 	retryable      *bool
