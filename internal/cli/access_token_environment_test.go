@@ -26,9 +26,9 @@ func TestAccessTokenWritesUseIntrospectedOrUnverifiedEnvironment(t *testing.T) {
 		{"live oauth token needs --live", 200, `{"data":{"auth_type":"oauth","environment":"live","merchant_id":"mer_1","scopes":["payments.payment_intents.write"]}}`, createIntent, ExitAuth, "LIVE_ACKNOWLEDGEMENT_REQUIRED", false},
 		{"live oauth token needs confirmation", 200, `{"data":{"auth_type":"oauth","environment":"live","merchant_id":"mer_1","scopes":["payments.payment_intents.write"]}}`, append(append([]string{}, createIntent...), "--live"), ExitConfirmation, "PRODUCTION_CONFIRMATION_REQUIRED", false},
 		{"sandbox oauth token writes", 200, `{"data":{"auth_type":"oauth","environment":"sandbox","merchant_id":"mer_1","scopes":["payments.payment_intents.write"]}}`, createIntent, ExitOK, "", true},
-		{"unverifiable token needs confirmation", 401, `{"error":{"type":"authentication_error","code":"UNAUTHORIZED","message":"no"}}`, createIntent, ExitConfirmation, "UNVERIFIED_ENVIRONMENT_CONFIRMATION_REQUIRED", false},
-		{"unverifiable token confirmed", 401, `{"error":{"type":"authentication_error","code":"UNAUTHORIZED","message":"no"}}`, append(append([]string{}, createIntent...), "--confirm"), ExitOK, "", true},
-		{"unverifiable token ordinary write", 401, `{"error":{"type":"authentication_error","code":"UNAUTHORIZED","message":"no"}}`, []string{"customers", "create", "--email", "a@example.com", "--output", "json"}, ExitOK, "", true},
+		{"unverifiable token needs confirmation", 401, `{"error":{"type":"authentication_error","code":"UNAUTHORIZED","message":"no"}}`, append(append([]string{}, createIntent...), "--live"), ExitConfirmation, "UNVERIFIED_ENVIRONMENT_CONFIRMATION_REQUIRED", false},
+		{"unverifiable token confirmed", 401, `{"error":{"type":"authentication_error","code":"UNAUTHORIZED","message":"no"}}`, append(append([]string{}, createIntent...), "--live", "--confirm"), ExitOK, "", true},
+		{"unverifiable token ordinary write", 401, `{"error":{"type":"authentication_error","code":"UNAUTHORIZED","message":"no"}}`, []string{"customers", "create", "--email", "a@example.com", "--live", "--output", "json"}, ExitOK, "", true},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			wrote := false
@@ -66,6 +66,45 @@ func TestAccessTokenWritesUseIntrospectedOrUnverifiedEnvironment(t *testing.T) {
 				if err := json.Unmarshal([]byte(strings.TrimSpace(out.String())), &envelope); err != nil || envelope.Error.Code != scenario.wantCode {
 					t.Fatalf("code=%q want %q: %s", envelope.Error.Code, scenario.wantCode, out)
 				}
+			}
+		})
+	}
+}
+
+func TestLiveAcknowledgementBeforeResourceRequests(t *testing.T) {
+	for _, tc := range []struct {
+		name, key, token string
+		args             []string
+		unverified       bool
+	}{
+		{"api key", "flint_live_fixture", "", []string{"orders", "list"}, false},
+		{"login", "", "fcat_fixture", []string{"orders", "list"}, false},
+		{"workload", "", "fwat_fixture", []string{"api", "GET", "/v1/orders"}, false},
+		{"partner", "", "fpat_fixture", []string{"orders", "list", "--merchant", "mer_target", "--sandbox", "test_target"}, true},
+		{"customer", "", "flint_cses_fixture", []string{"me", "orders", "list"}, true},
+		{"checkout", "", "ckat_v1.fixture", []string{"api", "GET", "/v1/orders/ord_fixture"}, true},
+		{"opaque", "", "future_token", []string{"api", "GET", "/v1/unknown-fixture"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app, out, _ := testApp(t, "http://127.0.0.1:1")
+			t.Setenv("FLINT_API_KEY", tc.key)
+			t.Setenv("FLINT_ACCESS_TOKEN", tc.token)
+			t.Setenv("FLINT_LIVE", "true")
+			calls := 0
+			app.HTTPClient = &http.Client{Transport: listenRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if !tc.unverified && r.URL.Path == "/v1/auth-context" {
+					return outcomeResponse(200, "req_auth", authContextJSON("live")), nil
+				}
+				calls++
+				return outcomeResponse(200, "req_target", `{"data":[]}`), nil
+			})}
+			exit, body := runJSON(t, app, out, tc.args...)
+			if exit != ExitAuth || lookupPathValue(body, "error.code") != "LIVE_ACKNOWLEDGEMENT_REQUIRED" || !strings.Contains(out.String(), "--live") || calls != 0 || tc.unverified && !strings.Contains(out.String(), "can't tell") {
+				t.Fatalf("exit=%d requests=%d %s", exit, calls, out)
+			}
+			exit, _ = runJSON(t, app, out, append(tc.args, "--live")...)
+			if exit != ExitOK || calls != 1 {
+				t.Fatalf("exit=%d requests=%d %s", exit, calls, out)
 			}
 		})
 	}

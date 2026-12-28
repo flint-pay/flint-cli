@@ -47,7 +47,7 @@ func TestMCPContextSwitchRequiresRestart(t *testing.T) {
 			if exit := conn.close(); exit != ExitOK {
 				t.Fatal(exit)
 			}
-			if exit := other.Run([]string{"auth", "status", "--output", "json"}); exit != ExitOK {
+			if exit := other.Run(append([]string{"auth", "status"}, args[3:]...)); exit != ExitOK {
 				t.Fatalf("terminal credential no longer usable: %d", exit)
 			}
 		})

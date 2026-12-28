@@ -142,10 +142,11 @@ func newRegistryFromSnapshot(includeAPI bool) *Registry {
 		}
 		for _, c := range r.Commands {
 			entry, _ := index.Lookup(c.CanonicalName)
-			if entry.Kind != "write" {
-				continue
-			}
 			for i, example := range c.Examples {
+				if c.AuthRequired && commandAudience(c) == "buyer" && !strings.Contains(example, "--live") {
+					example += " --live"
+					c.Examples[i] = example
+				}
 				environment := "sandbox"
 				if strings.Contains(example, "--live") {
 					environment = "live"

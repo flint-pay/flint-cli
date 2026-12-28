@@ -135,7 +135,7 @@ func TestVerificationCreateResponsesRecordHistory(t *testing.T) {
 			}
 			var positionals []string
 			if scenario.checkout {
-				positionals = []string{"cs_test"}
+				positionals = []string{"cs_test", "--live", "--confirm"}
 			}
 			run(create, positionals, scenario.createBody)
 			history, err := app.loadHistory()
@@ -315,8 +315,8 @@ func TestPublicAndSessionCommandsUseTheirOwnAuthentication(t *testing.T) {
 		wantAuthorization string
 	}{
 		{"public", []string{"openapi", "get"}, "", ""},
-		{"customer", []string{"me", "get"}, "flint_cses_test", "Bearer flint_cses_test"},
-		{"onboarding", []string{"onboarding", "state", "get"}, "onboarding_test", "Bearer onboarding_test"},
+		{"customer", []string{"me", "get", "--live"}, "flint_cses_test", "Bearer flint_cses_test"},
+		{"onboarding", []string{"onboarding", "state", "get", "--live"}, "onboarding_test", "Bearer onboarding_test"},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			calls := 0
@@ -431,7 +431,7 @@ func TestCustomerFulfillmentEventsRequireOrderBeforeRequest(t *testing.T) {
 			if scenario.withOrder {
 				t.Setenv("FLINT_ACCESS_TOKEN", "flint_cses_test")
 			}
-			args := append([]string{"me", "fulfillment-events", "list"}, scenario.flags...)
+			args := append([]string{"me", "fulfillment-events", "list", "--live"}, scenario.flags...)
 			exit := app.Run(append(args, "--output", "json"))
 			if scenario.withOrder {
 				if exit != ExitOK || calls != 1 || stderr.Len() != 0 {
@@ -575,7 +575,7 @@ func TestCheckoutSessionBearerSkipsAPIKeyAuthentication(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if exit := app.Run([]string{"checkout-sessions", "get", "cs_test", "--output", "json"}); exit != 0 {
+	if exit := app.Run([]string{"checkout-sessions", "get", "cs_test", "--live", "--output", "json"}); exit != 0 {
 		t.Fatalf("exit=%d: %s", exit, out)
 	}
 	if calls != 1 {

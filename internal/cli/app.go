@@ -154,9 +154,9 @@ func (a *App) Run(argv []string) int {
 		if e := a.mcpGate.afterAuth(authContext); e != nil {
 			return a.fail(e, opts)
 		}
-		// MCP checks the public per-call acknowledgement itself. Keep the
-		// terminal credential guard aligned with the authenticated environment.
-		opts.Live = normalizeEnvironment(authContext.Environment) == "live"
+		// MCP owns both access and approval. The terminal flag must not
+		// override its per-call decision, including for unverified tokens.
+		opts.Live = normalizeEnvironment(authContext.Environment) != "sandbox"
 	}
 	affinity := effective.EnvironmentAffinity
 	if effective.OperationID == "authorizePartnerInstall" {
@@ -164,9 +164,9 @@ func (a *App) Run(argv []string) int {
 		// requires the same explicit acknowledgement as before.
 		affinity = EnvironmentAffinityAccount
 	}
-	// MCP dry runs never send requests and need no live acknowledgement.
-	if a.mcpSkipScopeCheck && opts.DryRunClient() {
-		opts.Live = normalizeEnvironment(authContext.Environment) == "live"
+	if cmd.CanonicalName == "auth.status" && authContext.AuthType == "session" {
+		// Partner status only reports the locally configured target.
+		affinity = EnvironmentAffinityNeutral
 	}
 	if !(opts.DryRun == "client" && authContext.AuthType == "none") {
 		if e := validateResolvedCredentialIntent(authContext, opts, resolved, affinity); (effective.AuthRequired || optionalAuth(effective) && key != "" || effective.OperationID == "authorizePartnerInstall") && e != nil {
@@ -270,19 +270,18 @@ func validateCredentialIntent(authContext AuthContext, opts Options, merchantGua
 }
 
 func validateCredentialIntentForCommand(authContext AuthContext, opts Options, merchantGuard, sandboxGuard string, affinity EnvironmentAffinity) *CLIError {
-	if authContext.SelectedContext && len(opts.Raw["live"]) == 0 && authContext.Environment == "live" {
-		opts.Live = true
-	}
 	env := normalizeEnvironment(authContext.Environment)
+	needsAck := !opts.Live && !opts.DryRunClient() && affinity != EnvironmentAffinityNeutral
 	if env == environmentUnverified && authContext.AuthType == "session" {
-		// Guards were rejected before an unverifiable token got this far;
-		// confirmCommand treats sensitive operations as live.
+		if needsAck {
+			return configError("LIVE_ACKNOWLEDGEMENT_REQUIRED", "Flint can't tell whether this token accesses live data. Add --live to acknowledge that it may, even if you expect a sandbox.", nil)
+		}
 		return nil
 	}
 	if env != "sandbox" && env != "live" {
 		return configError("UNKNOWN_CREDENTIAL_ENVIRONMENT", "The credential returned an unknown environment: "+authContext.Environment, nil)
 	}
-	if env == "live" && !opts.Live && affinity != EnvironmentAffinityNeutral {
+	if env == "live" && needsAck {
 		return configError("LIVE_ACKNOWLEDGEMENT_REQUIRED", "This credential is live. Re-run with --live to acknowledge production access.", nil)
 	}
 	if env == "sandbox" && opts.Live {

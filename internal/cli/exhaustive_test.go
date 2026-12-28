@@ -1003,7 +1003,7 @@ func TestEveryDestructiveMutationExecutesPreviewWithoutMutation(t *testing.T) {
 			app, stdout, stderr := testAppFromTemplate(t, server.URL, template)
 			useExhaustiveCredential(t, command)
 			argv := append(minimalInvocation(t, command), "--preview", "--output", "json")
-			if environment == "live" {
+			if environment == "live" || exhaustiveSessionCredential(command) != "" {
 				argv = append(argv, "--live")
 			}
 			exit := app.Run(argv)
@@ -1097,7 +1097,7 @@ func TestEveryWaitCapableCommandExecutesMatchingWait(t *testing.T) {
 				"--progress", "quiet",
 				"--output", "json",
 			)
-			if environment == "live" {
+			if environment == "live" || exhaustiveSessionCredential(command) != "" {
 				argv = append(argv, "--live")
 			}
 			exit := app.Run(argv)
@@ -1170,7 +1170,7 @@ func TestEveryPaginatedCommandExecutesAllPages(t *testing.T) {
 				"--progress", "quiet",
 				"--output", "json",
 			)
-			if environment == "live" {
+			if environment == "live" || exhaustiveSessionCredential(command) != "" {
 				argv = append(argv, "--live")
 			}
 			exit := app.Run(argv)
@@ -1533,7 +1533,7 @@ func exhaustiveRemoteInvocation(command *Command) []string {
 	if command.Mutation || command.Destructive {
 		argv = append(argv, "--confirm")
 	}
-	if strings.HasPrefix(command.CanonicalName, "sandboxes.") {
+	if strings.HasPrefix(command.CanonicalName, "sandboxes.") || exhaustiveSessionCredential(command) != "" {
 		argv = append(argv, "--live")
 	}
 	return argv

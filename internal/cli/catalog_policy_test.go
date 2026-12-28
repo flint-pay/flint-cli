@@ -152,6 +152,7 @@ func (c policyCase) observe(t *testing.T, template *App) string {
 	}
 	clock := time.Now()
 	app.Now = func() time.Time { return clock }
+	primary := ""
 	run := func(credential, env string, scopes []string, omit string) policyResult {
 		t.Helper()
 		clock = clock.Add(time.Hour) // let the previous auth-context cache expire
@@ -165,7 +166,10 @@ func (c policyCase) observe(t *testing.T, template *App) string {
 		t.Setenv("FLINT_API_KEY", apiKey)
 		t.Setenv("FLINT_ACCESS_TOKEN", token)
 		args := slices.Clone(c.args)
-		if env == "live" && omit != "--live" && !strings.HasSuffix(c.name, "/oauth/authorize test") {
+		// Keep confirmation probes independent of the acknowledgement.
+		// Buyer routes cannot verify either the token or the mock mode.
+		acknowledge := env == "live" || env == "unverified" && primary != "" || env == "sandbox" && credential != "key" && credential != ""
+		if acknowledge && omit != "--live" && !strings.HasSuffix(c.name, "/oauth/authorize test") {
 			args = append(args, "--live")
 		}
 		if c.write && omit != "--confirm" {
@@ -257,7 +261,6 @@ func (c policyCase) observe(t *testing.T, template *App) string {
 	}
 	var accepted, refused []string
 	var success policyResult
-	primary := ""
 	for _, cred := range []struct{ name, token string }{
 		{"key", "key"}, {"login", "fcat_fixture"}, {"workload", "fwat_fixture"}, {"partner", "fpat_fixture"},
 		{"customer", "flint_cses_fixture"}, {"checkout", "ckat_v1.fixture"}, {"opaque", "opaque"}, {"anonymous", ""},

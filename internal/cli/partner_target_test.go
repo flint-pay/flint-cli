@@ -72,7 +72,7 @@ func TestPartnerTargetRequests(t *testing.T) {
 					t.Fatal(e)
 				}
 			}
-			if code := app.Run(argv); code != ExitOK || requests != 2 {
+			if code := app.Run(append(argv, "--live")); code != ExitOK || requests != 2 {
 				t.Fatalf("exit=%d requests=%d out=%s err=%s", code, requests, out.String(), err.String())
 			}
 		})
@@ -87,7 +87,7 @@ func TestPartnerTargetDryRunAndConfirmation(t *testing.T) {
 			if dry {
 				argv = append(argv, "--dry-run", "client")
 			}
-			code := app.Run(argv)
+			code := app.Run(append(argv, "--live"))
 			if dry {
 				if code != ExitOK {
 					t.Fatalf("exit=%d out=%s err=%s", code, out.String(), err.String())
@@ -113,7 +113,7 @@ func TestPartnerMissingMerchantGuidance(t *testing.T) {
 	}))
 	defer server.Close()
 	app, out, err := partnerTestApp(t, server.URL)
-	if code := app.Run([]string{"orders", "list", "--output", "json"}); code != ExitAPI || !strings.Contains(out.String(), "Pass --merchant") {
+	if code := app.Run([]string{"orders", "list", "--live", "--output", "json"}); code != ExitAPI || !strings.Contains(out.String(), "Pass --merchant") {
 		t.Fatalf("exit=%d out=%s err=%s", code, out.String(), err.String())
 	}
 	var envelope map[string]any
@@ -230,7 +230,7 @@ func TestPartnerListenReconnectTarget(t *testing.T) {
 	}))
 	defer server.Close()
 	app, out, err := partnerTestApp(t, server.URL)
-	if code := app.Run([]string{"listen", "--merchant", "mer_target", "--sandbox", "test_target", "--max-events", "1", "--for", "5s", "--output", "ndjson"}); code != ExitOK || requests != 2 {
+	if code := app.Run([]string{"listen", "--live", "--merchant", "mer_target", "--sandbox", "test_target", "--max-events", "1", "--for", "5s", "--output", "ndjson"}); code != ExitOK || requests != 2 {
 		t.Fatalf("exit=%d requests=%d %s %s", code, requests, out.String(), err.String())
 	}
 }

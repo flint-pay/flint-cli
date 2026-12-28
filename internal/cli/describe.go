@@ -250,7 +250,7 @@ func (d *commandDescription) describeSafety(cmd *Command) {
 	d.Scope = commandScopeRequirement(cmd)
 	d.Idempotency = commandIdempotencyClass(cmd)
 	if cmd.AuthRequired && d.Environment != EnvironmentAffinityNeutral && d.RequiredMode != "test" && !(cmd.Local && cmd.OperationID == "") {
-		d.LiveRule = "Pass --live with a live credential unless using an already selected live context."
+		d.LiveRule = "Pass --live on every live request and whenever Flint can't verify the token's environment."
 	}
 	d.applyExecutionExceptions(cmd)
 	switch d.Idempotency {
@@ -386,6 +386,7 @@ func (d *commandDescription) rawExample(op openAPIOperation, props map[string]an
 	}
 	if len(d.RequiredEnv) > 0 && slices.Contains(d.RequiredEnv, "FLINT_ACCESS_TOKEN") {
 		parts = append([]string{"FLINT_ACCESS_TOKEN=replace-with-session-token"}, parts...)
+		parts = append(parts, "--live")
 	}
 	d.Example = strings.Join(parts, " ")
 	return nil

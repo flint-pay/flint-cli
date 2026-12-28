@@ -199,7 +199,11 @@ func TestContextSwitchLiveRequiresExplicitChoice(t *testing.T) {
 		t.Fatalf("switch: %d %s", exit, out)
 	}
 	out.Reset()
-	if exit := app.Run([]string{"auth", "status", "--output", "json"}); exit != ExitOK || !strings.Contains(stderr.String(), "LIVE context:") {
+	if exit := app.Run([]string{"auth", "status", "--output", "json"}); exit != ExitAuth || !strings.Contains(out.String(), "LIVE_ACKNOWLEDGEMENT_REQUIRED") {
+		t.Fatalf("saved context supplied acknowledgement: %d %s", exit, out)
+	}
+	out.Reset()
+	if exit := app.Run([]string{"auth", "status", "--live", "--output", "json"}); exit != ExitOK || !strings.Contains(stderr.String(), "LIVE context:") {
 		t.Fatalf("live status: %d %s %s", exit, out, stderr)
 	}
 	// Existing destructive confirmations still apply to a selected live context.
@@ -494,5 +498,37 @@ func TestContextStagingVerificationOrigin(t *testing.T) {
 	}
 	if _, ok := loginVerificationURL(link, "", "https://api.withflintpay.com", "ABCD-EFGH"); ok {
 		t.Fatal("production API accepted staging website")
+	}
+}
+
+func TestContextSelectionCannotAcknowledgeLiveAccess(t *testing.T) {
+	for _, source := range []string{"default", "project", "flag"} {
+		t.Run(source, func(t *testing.T) {
+			app, out, _, _, _ := newContextTestApp(t)
+			args := []string{"payment-intents", "list"}
+			switch source {
+			case "default":
+				if exit := app.Run([]string{"context", "switch", "ctx_live", "--live", "--output", "json"}); exit != ExitOK {
+					t.Fatal(out)
+				}
+			case "project":
+				dir := filepath.Join(app.WorkingDir, ".flint")
+				if err := os.MkdirAll(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"context_id":"ctx_live"}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "flag":
+				args = append(args, "--context", "ctx_live")
+			}
+			t.Setenv("FLINT_LIVE", "true")
+			for _, argv := range [][]string{args, append(args, "--live=false"), {"api", "GET", "/v1/payment-intents", "--context", "ctx_live"}} {
+				exit, body := runJSON(t, app, out, argv...)
+				if exit != ExitAuth || lookupPathValue(body, "error.code") != "LIVE_ACKNOWLEDGEMENT_REQUIRED" {
+					t.Fatalf("%v exit=%d %s", argv, exit, out)
+				}
+			}
+		})
 	}
 }

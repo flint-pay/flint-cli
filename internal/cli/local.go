@@ -212,7 +212,7 @@ func (a *App) localConfigValidate(cmd *Command, opts Options) int {
 		if authErr != nil {
 			return a.fail(authErr, opts)
 		}
-		if intentErr := validateResolvedCredentialIntent(authContext, opts, resolved, ""); intentErr != nil {
+		if intentErr := validateResolvedCredentialIntent(authContext, opts, resolved, EnvironmentAffinityNeutral); intentErr != nil {
 			return a.fail(intentErr, opts)
 		}
 		checks = append(checks, map[string]any{"name": "credential", "status": "pass", "source": source, "environment": authContext.Environment, "merchant_id": authContext.MerchantID})
@@ -896,7 +896,7 @@ func (a *App) doctorChecks(opts Options) (checks []map[string]any, exit int, inf
 	}
 	authContext := authResponse.Data
 	checks = append(checks, map[string]any{"name": "access", "status": "pass", "auth_type": authContext.AuthType, "value": authContext.Access})
-	if intentErr := validateResolvedCredentialIntent(authContext, opts, resolved, ""); intentErr != nil {
+	if intentErr := validateResolvedCredentialIntent(authContext, opts, resolved, EnvironmentAffinityNeutral); intentErr != nil {
 		checks = append(checks, map[string]any{"name": "context_guard", "status": "fail", "fix": intentErr.Message})
 		return checks, intentErr.ExitCode, info
 	}

@@ -199,10 +199,11 @@ func TestCredentialClassTransportPassThrough(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				calls++
-				if r.URL.Path == "/v1/auth-context" {
-					t.Error("unexpected introspection")
+				if r.URL.Path == "/v1/auth-context" && tc.name == "merchant" {
+					fmt.Fprint(w, authContextJSON("sandbox"))
+					return
 				}
+				calls++
 				if r.Header.Get("Authorization") != tc.wantAuth {
 					t.Error("incorrect selected credential")
 				}
@@ -214,6 +215,9 @@ func TestCredentialClassTransportPassThrough(t *testing.T) {
 			t.Setenv("FLINT_API_KEY", "")
 			t.Setenv("FLINT_WORKLOAD_IDENTITY_ID", "")
 			app.LoadCredential = func(string) (string, error) { t.Error("unexpected lookup"); return "", nil }
+			if tc.name != "merchant" && tc.name != "keyless" {
+				tc.args = append(tc.args, "--live")
+			}
 			if exit := app.Run(append(tc.args, "--output", "json")); exit != ExitOK {
 				t.Fatalf("exit=%d output=%s", exit, out)
 			}

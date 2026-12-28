@@ -59,7 +59,7 @@ func TestBuyerCreditNoteTopLevelRoutes(t *testing.T) {
 			if tc.pdf {
 				args = append(args, "--save-to", destination)
 			}
-			if code := app.Run(append(args, "--output", "json")); code != ExitOK {
+			if code := app.Run(append(args, "--live", "--output", "json")); code != ExitOK {
 				t.Fatalf("exit=%d stdout=%s stderr=%s", code, out, stderr)
 			}
 			if calls != 1 {

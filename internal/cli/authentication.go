@@ -162,9 +162,6 @@ func (a *App) authenticateCommand(ctx context.Context, command *Command, opts Op
 		if err != nil {
 			return "", "", envelope, configError("INVALID_BASE_URL", err.Error(), err)
 		}
-		if opts.Live && resolved.SandboxGuard != "" {
-			return "", "", envelope, usageError("CONFLICTING_FLAGS", "A live partner request cannot select a sandbox. Omit --sandbox and FLINT_SANDBOX, and remove any project sandbox_id.", "sandbox")
-		}
 		digest := sha256.Sum256([]byte(token + "\x00" + resolved.MerchantGuard + "\x00" + resolved.SandboxGuard))
 		envelope.Data = AuthContext{AuthType: "session", Environment: environmentUnverified, MerchantID: resolved.MerchantGuard, SandboxID: resolved.SandboxGuard, CredentialScope: hex.EncodeToString(digest[:])}
 		return token, baseURL, envelope, nil
@@ -208,12 +205,9 @@ func (a *App) authenticateCommand(ctx context.Context, command *Command, opts Op
 			digest := sha256.Sum256([]byte(token + "\x00\x00"))
 			credentialScope = hex.EncodeToString(digest[:])
 		}
-		// An access token's format does not reveal its environment. Before a
-		// merchant write or POST read, introspect CLI OAuth tokens so the call
-		// uses the verified environment for live access and guard checks.
-		// Partner tokens cannot be, so their environment stays unverified and
-		// sensitive writes require confirmation as if they were live.
-		verifyEnvironment := command.Mutation || command.Method == http.MethodPost
+		// A login token may be live even on GET. Other session tokens
+		// have no local mode. Never infer one from the acknowledgement.
+		verifyEnvironment := strings.HasPrefix(token, "fcat_") || command.Mutation || command.Method == http.MethodPost
 		if token != "" && !checkoutSession && verifyEnvironment && !opts.DryRunClient() && (merchantBearerRoute(command) || unknownRawOperation(command)) && oauthAuthorizationEnvironment(command, opts) == "" {
 			authCtx, cancel := context.WithTimeout(ctx, opts.Timeout)
 			actual, introspectErr := a.fetchAuthContextResponse(authCtx, baseURL, token, opts.Debug)
@@ -225,6 +219,8 @@ func (a *App) authenticateCommand(ctx context.Context, command *Command, opts Op
 			if introspectErr.ExitCode == ExitNetwork {
 				return "", "", envelope, introspectErr
 			}
+		}
+		if token != "" {
 			mode = environmentUnverified
 		}
 		// The selected route validates these tokens and their resource
