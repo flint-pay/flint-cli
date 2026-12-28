@@ -57,9 +57,18 @@ flint reauth                                # change browser-approved access
 
 Manage and revoke sessions on the [CLI sessions page](https://app.withflintpay.com/developers/cli).
 
-Context selection uses `--context ID`, then a project's `.flint/config.json` `context_id` field, then the profile default. For example, `{"context_id":"ctx_development"}` pins a project. Switching changes the profile default, not a project pin. Each running command retains its starting context. Access tokens remain restricted to one context and refresh automatically. LIVE contexts are labeled in the selector and command diagnostics; selected multi-context sessions do not need `--live` on every command, while sensitive/destructive operations still require confirmation.
+Context selection uses `--context ID`, then a project's `.flint/config.json` `context_id` field, then the profile default. For example, `{"context_id":"ctx_development"}` pins a project. Switching changes the profile default, not a project pin. Each running command retains its starting context. Access tokens remain restricted to one context and refresh automatically. The selector and command diagnostics label live contexts with `LIVE`.
 
-Environment credentials (`FLINT_API_KEY` or `FLINT_ACCESS_TOKEN`) override configured browser-session contexts. An explicit `--context` cannot be combined with these overrides. Merchant and sandbox guards still apply.
+Pass `--live` on every command that reads or changes live merchant data, including raw `flint api` requests. This applies to API keys, browser logins, and workload identities. A saved context, project file, or environment variable can't supply the flag. Commands such as `flint doctor`, `flint version`, and `flint logout` don't need it.
+
+```sh
+flint orders list --live
+flint orders get ord_123 --live
+```
+
+When Flint can't verify a token's environment, `--live` acknowledges that the command may reach live data. Pass it even for a partner app or buyer session token you expect to use in a sandbox. The flag doesn't change the token's environment or replace `--confirm`.
+
+Environment credentials (`FLINT_API_KEY`, `FLINT_ACCESS_TOKEN`, or `FLINT_WORKLOAD_IDENTITY_ID`) override configured browser-session contexts. An explicit `--context` cannot be combined with these overrides. Merchant and sandbox guards still apply.
 
 If `flint context list` reports that contexts are unavailable, your existing login remains usable and keeps its live-mode safeguards. Run `flint reauth` later to authorize multiple contexts.
 
