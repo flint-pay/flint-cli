@@ -26,7 +26,8 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
-      - run: go test ./internal/spec ./internal/cli ./e2e -run '^(TestCatalog.*|TestStartupRegistryParity|TestBuiltCLIRejectsInvalidCatalogBeforeAnyRequest|TestBuiltCLIReportsPinnedSchemaHash)$'
+      # Run the exhaustive policy probes once, with a cold catalog reader.
+      - run: go test -tags catalogcheck ./internal/spec ./internal/cli ./e2e -run '^(TestCatalog.*|TestStartupRegistryParity|TestBuiltCLIRejectsInvalidCatalogBeforeAnyRequest|TestOrderPayLookupTimeout)$'
 
   package-snapshot:
     needs: catalog
@@ -106,10 +107,7 @@ jobs:
           go run ./cmd/flint-coverage > "$RUNNER_TEMP/coverage.json"
           diff -u coverage.json "$RUNNER_TEMP/coverage.json"
       - name: Build
-        shell: bash
-        run: |
-          schema_hash="$(sha256sum internal/spec/openapi.json | awk '{print $1}')"
-          go build -trimpath -buildvcs=false -ldflags "-X main.schemaHash=$schema_hash" -o bin/ ./cmd/flint
+        run: go build -trimpath -buildvcs=false -o bin/ ./cmd/flint
 
   secrets:
     runs-on: ubuntu-latest

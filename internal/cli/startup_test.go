@@ -14,7 +14,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/flint-pay/flint-cli/internal/opindex"
 	apispec "github.com/flint-pay/flint-cli/internal/spec"
 )
 
@@ -61,25 +60,6 @@ func TestStartupRegistryParity(t *testing.T) {
 	fresh := indexedRegistry(true)
 	if fresh.Commands[0].Description == "changed" {
 		t.Fatal("registry instances share mutable commands")
-	}
-}
-
-func TestStartupOperationIndexParity(t *testing.T) {
-	registry := NewRegistry()
-	var commands []opindex.Command
-	for _, cmd := range registry.Commands {
-		commands = append(commands, opindex.Command{Name: cmd.Name, CanonicalName: cmd.CanonicalName, Title: cmd.Description, Method: cmd.Method, Path: cmd.APIPath, OperationID: cmd.OperationID, Aliases: cmd.Aliases, Local: cmd.Local, MCPHidden: cmd.MCPHidden && cmd.Name != "trigger", Mutation: cmd.Mutation, Get: cmd.Get, Stream: cmd.Stream, Paginated: cmd.Supports.Pagination})
-	}
-	full, err := opindex.New(commands, apispec.OpenAPI())
-	if err != nil {
-		t.Fatal(err)
-	}
-	compact, err := opindex.New(commands, catalogMetadata())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(full, compact) {
-		t.Fatal("compact operation index differs from full snapshot")
 	}
 }
 

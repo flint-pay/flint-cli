@@ -5,18 +5,20 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
-	"strings"
-
-	"github.com/klauspost/compress/zstd"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/klauspost/compress/zstd"
+
 	"github.com/flint-pay/flint-cli/internal/cli"
+	apispec "github.com/flint-pay/flint-cli/internal/spec"
 )
 
 func TestBuiltCLIRejectsInvalidCatalogBeforeAnyRequest(t *testing.T) {
@@ -151,7 +153,9 @@ func TestCatalogRejectsReviewerFixturesBeforeNetwork(t *testing.T) {
 			if runtime.GOOS == "windows" {
 				path += ".exe"
 			}
-			if out, err := buildCLIWithCatalog(path, overlayPath); err != nil {
+			build := exec.Command("go", "build", "-trimpath", "-buildvcs=false", "-overlay", overlayPath,
+				"-ldflags", "-X main.schemaHash="+apispec.SnapshotHash(), "-o", path, "../cmd/flint")
+			if out, err := build.CombinedOutput(); err != nil {
 				t.Fatalf("build with reviewer fixture: %v\n%s", err, out)
 			}
 			code, stdout, stderr := runBuiltCLI(t, path, tc.args, "flint_test_fixture", "", server.URL, "")
