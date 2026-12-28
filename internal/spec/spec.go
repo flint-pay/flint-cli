@@ -193,7 +193,8 @@ func (c *catalog) appendFrame(dst []byte, name string) []byte {
 	if err != nil || len(raw) != start+entry.Size {
 		panic("invalid embedded catalog section")
 	}
-	return raw
+	// Limit the decoder to one frame, but keep room for the remaining pages.
+	return dst[:len(raw)]
 }
 
 // Section decodes a required section of the validated embedded catalog.

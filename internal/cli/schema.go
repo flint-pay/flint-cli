@@ -13,25 +13,37 @@ import (
 )
 
 type openAPIDocument struct {
+	eventDocument
 	Tags []struct {
 		Name        string `json:"name"`
 		Description string `json:"description"`
 	} `json:"tags"`
-	Security          []map[string][]string                  `json:"security"`
-	OpenAPI           string                                 `json:"openapi"`
-	JSONSchemaDialect string                                 `json:"jsonSchemaDialect"`
-	FlintAPIVersion   string                                 `json:"x-flint-api-version"`
-	FlintScopes       []openAPIScope                         `json:"x-flint-scopes"`
-	FlintCLIScopes    []string                               `json:"x-flint-cli-bootstrap-scopes"`
-	FlintCLIAllowed   []string                               `json:"x-flint-cli-allowed-scopes"`
-	Info              map[string]any                         `json:"info"`
-	Paths             map[string]map[string]openAPIOperation `json:"paths"`
+	Security        []map[string][]string                  `json:"security"`
+	FlintAPIVersion string                                 `json:"x-flint-api-version"`
+	FlintScopes     []openAPIScope                         `json:"x-flint-scopes"`
+	FlintCLIScopes  []string                               `json:"x-flint-cli-bootstrap-scopes"`
+	FlintCLIAllowed []string                               `json:"x-flint-cli-allowed-scopes"`
+	Paths           map[string]map[string]openAPIOperation `json:"paths"`
+}
+
+type eventDocument struct {
+	OpenAPI           string         `json:"openapi"`
+	JSONSchemaDialect string         `json:"jsonSchemaDialect"`
+	Info              map[string]any `json:"info"`
 	Components        struct {
 		Schemas map[string]map[string]any `json:"schemas"`
 	} `json:"components"`
 	Webhooks        map[string]any `json:"webhooks"`
 	WebhookMetadata map[string]any `json:"x-flint-webhooks"`
 }
+
+// Event details need the webhook payloads and their components, but none
+// of the operation bodies or responses in paths.
+var loadEventDocument = sync.OnceValues(func() (eventDocument, error) {
+	var doc eventDocument
+	err := json.Unmarshal(apispec.OpenAPI(), &doc)
+	return doc, err
+})
 
 type openAPIScope struct {
 	Name     string   `json:"name"`
@@ -741,7 +753,7 @@ func eventCatalog() (any, error) { return eventCatalogFor(nil) }
 // accepts, with only the components those payloads reach. A nil match keeps
 // every event type.
 func eventCatalogFor(match func(string) bool) (map[string]any, error) {
-	doc, err := loadOpenAPI()
+	doc, err := loadEventDocument()
 	if err != nil {
 		return nil, err
 	}

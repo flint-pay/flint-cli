@@ -80,7 +80,7 @@ func eventHelpIndex() ([]map[string]any, error) {
 }
 
 func eventHelpDetail(name string) (map[string]any, *CLIError) {
-	doc, err := loadOpenAPI()
+	doc, err := loadEventDocument()
 	if err != nil {
 		return nil, cliError(ExitSoftware, errorTypeInternal, "SCHEMA_SNAPSHOT_INVALID", err.Error())
 	}

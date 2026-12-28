@@ -8,6 +8,18 @@ import (
 	"testing"
 )
 
+func TestCatalogSnapshotReusesBuffer(t *testing.T) {
+	c := requireCatalog()
+	buffer := make([]byte, c.SnapshotSize)
+	raw := buffer[:0]
+	for i := range c.pages {
+		raw = c.appendFrame(raw, pageName(i))
+		if &raw[0] != &buffer[0] || cap(raw) != len(buffer) {
+			t.Fatalf("page %d discarded the preallocated snapshot buffer", i)
+		}
+	}
+}
+
 func TestCatalogSnapshotParity(t *testing.T) {
 	source, err := os.ReadFile("openapi.json")
 	if err != nil {

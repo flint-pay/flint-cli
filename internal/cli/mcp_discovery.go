@@ -644,7 +644,7 @@ func (a *App) mcpDescribeEvent(event string, opts schemaview.Options, index *opi
 	if entry.ID == "" {
 		return nil, usageError("UNKNOWN_EVENT_TYPE", "Unknown webhook event: "+event+". Call flint_help with topic events.", "event")
 	}
-	doc, err := loadOpenAPI()
+	doc, err := loadEventDocument()
 	if err != nil {
 		return nil, mcpDiscoverySnapshotError(err)
 	}
