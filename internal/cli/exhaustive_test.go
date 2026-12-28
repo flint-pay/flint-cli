@@ -1253,7 +1253,7 @@ func testExhaustiveSignup(t *testing.T) {
 				t.Errorf("decode profile body: %v", err)
 			}
 			fmt.Fprint(w, `{"data":{"can_issue_api_key":true,"default_sandbox_id":"test_test"}}`)
-		case "/v1/sandboxes/test_test/api-keys":
+		case "/v1/api-keys":
 			if !signupKeyRequestValid(t, w, request) {
 				return
 			}

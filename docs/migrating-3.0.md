@@ -6,7 +6,7 @@ Scripts that retry on network errors must now handle exit 7 separately. A timeou
 
 | Exit | Meaning |
 | --- | --- |
-| 0 | Success |
+| 0 | The request succeeded. A payment can still be declined. |
 | 1 | API refusal, invalid response, or webhook delivery error |
 | 2 | Invalid command, arguments, or input |
 | 3 | Authentication, permissions, or configuration error |
@@ -14,7 +14,13 @@ Scripts that retry on network errors must now handle exit 7 separately. A timeou
 | 5 | Network failure, timeout, or cancellation with no write applied |
 | 6 | Wait condition or expected event count unmet |
 | 7 | A write may have taken effect. Check before retrying. |
-| 70 | Internal CLI error |
+| 70 | Internal CLI error, including a missing or unsupported platform binary |
+
+A declined payment can be a successful request. In that case `flint orders pay` exits 0. Save the response from `--output json` to `result.json` and check that the order was paid before fulfilling it.
+
+```sh
+jq -e '.data.order.payment_status == "paid"' result.json
+```
 
 Check `error.outcome` before following retry advice. For `GET`, `HEAD`, or a request that never went out, the value is `not_applied`. After a write, only a Flint error that explicitly says `not_applied` can rule out a change. A missing or unfamiliar value means `unknown`, even on a 4xx response. Exit 7 takes precedence over the usual exit code.
 
@@ -24,7 +30,7 @@ Check `error.outcome` before following retry advice. For `GET`, `HEAD`, or a req
 
 A later refusal, local error, or interrupt can't settle an earlier uncertain attempt. Only success or a Flint `not_applied` response with `Idempotency-Replayed: true` settles it. Each CLI invocation tracks its own attempts. A failed check in a new invocation says nothing about the earlier write.
 
-On 7, inspect the resource and request logs first. For keyed writes, `error.details.idempotency_key` holds the key sent and `error.details.retry_command` shows how to repeat the request. Review the command before running it. For `--input -`, supply the original JSON on stdin. Flint omits sensitive, unrecognized, or large inputs from the command. Keyless writes and raw routes outside the API snapshot have no replay guarantee. Never start a replacement while the first write is unresolved.
+On 7, inspect the resource and request logs first. For keyed writes, `error.details.idempotency_key` holds the key sent and `error.details.retry_command` shows how to repeat the request. The command is for POSIX shells. Review it before running it. For `--input -`, supply the original JSON on stdin. Flint omits sensitive, unrecognized, or large inputs from the command. Keyless writes and raw routes outside the API snapshot have no replay guarantee. Never start a replacement while the first write is unresolved.
 
 Save one key per action before sending. Keep the same credential, environment, target, key, and request body. This example retries a network failure once and stops on 7 so you can check the result. Set `CUSTOMER_CREATE_KEY` to the key you saved and keep `customer.json` unchanged.
 

@@ -78,7 +78,7 @@ func (o *mcpEnvironmentObserver) RoundTrip(req *http.Request) (*http.Response, e
 		}
 	}
 	o.mu.Unlock()
-	resp, err := o.base.RoundTrip(req)
+	resp, err := roundTripAPI(o.base, req)
 	if err != nil || !authContext || resp.StatusCode != http.StatusOK {
 		return resp, err
 	}

@@ -5,7 +5,9 @@
 See [Migrating to 3.0.0](docs/migrating-3.0.md) for script and MCP examples.
 
 - **Breaking** Exit 7 means a write may have taken effect. Check `error.outcome` and `error.unanswered` in JSON or `cli.outcome` and `cli.unanswered` in MCP. A network error exits 5 only when no write was applied.
-- Uncertain keyed writes show the key and the command to repeat the same request. The CLI counts retries over HTTP/1.1 and HTTP/2 and keeps track of unanswered attempts even after a later refusal.
+- Uncertain keyed writes show the key and the command to repeat the same request. The CLI counts each write attempt and keeps track of unanswered attempts even after a later refusal.
+- `flint signup` creates the initial sandbox key through `POST /v1/api-keys`. You can correct a mistyped verification code when Flint refuses it.
+- `flint listen --forward-to` skips events Flint refuses to sign and keeps listening.
 - **Breaking** Flint hides response secrets by default and saves one-time secrets in a private file. Use `--secrets-file PATH` to choose a new file or `--reveal --field secret_key` to read a key directly. In the official container or with `CI=true`, commands that can issue one-time secrets require one of these flags. Reads never create a secrets file. Checkout, invoice, access, exchange payment, and payment action links stay visible. You can still pipe invoice PDFs with `--save-to -`.
 - **Breaking** Without a credential, pass `--live` for customer session refresh, license validation, activation or release, `payment-links resolve`, and `shops resolve`. When Flint can't verify an environment, MCP reads and writes require both `--allow-live` and `live: true`.
 - **Breaking** Pass resource IDs directly. If you use `@last` or `@last.<prefix>` in ID arguments, ID flags, or MCP path and query inputs, Flint stops before sending a request. As in 2.0.0, Flint sends them as plain text in `--input` JSON, MCP body fields, and raw `flint api` paths. You can still list and clear history.

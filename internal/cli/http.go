@@ -233,6 +233,8 @@ type terminalPolicy struct {
 	reveal       bool
 	opts         *Options
 	sessionToken bool
+	uploadPool   string
+	validate     func(any) *CLIError
 }
 
 // versionProbe omits the version pin and reads only response headers. Doctor can
@@ -302,7 +304,7 @@ func (a *App) doAPIRequest(ctx context.Context, baseURL, key, method, path strin
 		if err != nil {
 			return nil, usageError("INVALID_REQUEST_URL", err.Error(), "path")
 		}
-		if !read {
+		if !read && !(method == http.MethodPost && len(body) == 0) {
 			// A rewinder or http.NoBody lets net/http silently replay a write
 			// on a reused connection. Only the outer loop may send it again.
 			req.Body = io.NopCloser(bytes.NewReader(body))
@@ -514,8 +516,7 @@ func (a *App) doAPIRequest(ctx context.Context, baseURL, key, method, path strin
 			}
 		}
 		if !read && resp.StatusCode >= 400 {
-			replay := resp.Header.Values("Idempotency-Replayed")
-			history.writeOutcome = previous.answer(value, req.Header.Get("Content-Type") == "application/x-www-form-urlencoded", len(replay) == 1 && replay[0] == "true")
+			history.writeOutcome = previous.answer(value, resp.StatusCode, req.Header.Get("Content-Type") == "application/x-www-form-urlencoded", idempotencyReplayed(resp.Header))
 		}
 		if !read && resp.StatusCode >= 200 && resp.StatusCode < 300 && len(bytes.TrimSpace(raw)) == 0 && !allowsEmptyResponse(method, path, resp.StatusCode) {
 			fact.ErrorCode = "INVALID_JSON_RESPONSE"
@@ -571,6 +572,14 @@ func (a *App) doAPIRequest(ctx context.Context, baseURL, key, method, path strin
 			}
 			return nil, e
 		}
+		// Some workflows need specific fields to know what a write did.
+		// Validate while the attempt history and original request are available.
+		if policy.validate != nil {
+			if e := policy.validate(value); e != nil {
+				fact.ErrorCode = e.Code
+				return nil, e
+			}
+		}
 		return result, nil
 	}
 }
@@ -605,12 +614,14 @@ func retryableStatus(status int) bool {
 	return status == 429 || status == 500 || status == 502 || status == 503 || status == 504
 }
 
+func idempotencyReplayed(headers http.Header) bool {
+	values := headers.Values("Idempotency-Replayed")
+	return len(values) == 1 && values[0] == "true"
+}
+
 func responseRetryable(resp *apiResponse) bool {
-	if envelope, ok := resp.Value.(map[string]any); ok {
-		if apiError, ok := envelope["error"].(map[string]any); ok {
-			remediation, _ := apiError["remediation"].(map[string]any)
-			return remediation["retry"] == "same_request"
-		}
+	if apiError := flintErrorEnvelope(resp.Value, resp.Status); apiError != nil {
+		return mcpObject(apiError["remediation"])["retry"] == "same_request"
 	}
 	return retryableStatus(resp.Status)
 }
@@ -692,6 +703,7 @@ func apiErrorFromResponse(resp *apiResponse) *CLIError {
 	if m, ok := resp.Value.(map[string]any); ok {
 		if raw, ok := m["error"].(map[string]any); ok {
 			e.apiError = cloneErrorJSON(raw).(map[string]any)
+			e.replayRefused = idempotencyReplayed(resp.Headers) && flintErrorEnvelope(resp.Value, resp.Status) != nil
 			if v, ok := raw["type"].(string); ok {
 				e.Type = v
 			}
@@ -833,7 +845,24 @@ func (t requestDispatchTransport) RoundTrip(req *http.Request) (*http.Response, 
 		}
 	}
 	*t.dispatched = true
-	return t.base.RoundTrip(req)
+	return roundTripAPI(t.base, req)
+}
+
+// net/http needs NoBody to send Content-Length: 0 on POST. It also treats
+// that body as replayable. Give empty POSTs a fresh HTTP/1 connection so
+// neither a stale pooled connection nor an HTTP/2 stream can cause a resend.
+func roundTripAPI(base http.RoundTripper, req *http.Request) (*http.Response, error) {
+	if transport, ok := base.(*http.Transport); ok && req.Method == http.MethodPost && req.Body == http.NoBody {
+		once := transport.Clone()
+		once.DisableKeepAlives = true
+		once.Protocols = new(http.Protocols)
+		once.Protocols.SetHTTP1(true)
+		if once.TLSClientConfig != nil {
+			once.TLSClientConfig.NextProtos = []string{"http/1.1"}
+		}
+		return once.RoundTrip(req)
+	}
+	return base.RoundTrip(req)
 }
 
 func remediationRetry(value any) string {

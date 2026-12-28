@@ -232,6 +232,7 @@ func mcpLocalErrorObject(e *CLIError, cmd *Command, policy mcpPolicy) map[string
 	case map[string]any:
 		detail := cloneErrorJSON(raw).(map[string]any)
 		delete(detail, "remediation")
+		delete(detail, "retry_command")
 		details = []any{detail}
 	}
 	if len(details) == 0 {

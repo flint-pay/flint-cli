@@ -71,7 +71,7 @@ The first command succeeds with `data.status` set to `verification_required`. Th
 
 Use `--timezone` with an IANA name such as `America/Chicago` to set the business time zone during signup. This sets the default for reports and business dates. For MCP signup, pass `timezone` with the first call. The optional `--business-name` sets the name buyers see at checkout, on receipts, and in gift card emails. `--website-url`, `--support-email`, `--support-phone`, and `--support-url` also set the new merchant's profile. Send these with the first command; changed profile flags are rejected when resuming verification. Existing merchants keep their profile. The result reports the actual merchant details and warns when a requested value was not applied. To change the shared business profile later, use the Dashboard or run `flint login --live --new-session`, approve live access, then run `flint merchant update --context <live context ID> --business-name "Ada Labs" --confirm`. Sandbox API keys cannot change the shared profile.
 
-Successful signup saves and activates the new sandbox key, replacing the profile's previous login context. Signup requests full access from `POST /v1/sandboxes/{default_sandbox_id}/api-keys`. Only an HTTP 404 triggers the compatibility fallback to `POST /v1/api-keys` with `sandbox_id` and `access: "full"`; other failures stop signup. JSON output includes `data.next_command`. For a custom API server, the printed continuation and payment commands include the required `FLINT_BASE_URL`; keep that environment setting when using the saved key. If the project pins an OAuth context in `.flint/config.json`, run signup outside the project or remove that pin first. Make your first test payment with:
+Successful signup saves and activates the new sandbox key, replacing the profile's previous login context. Signup sends the default sandbox ID and `access: "full"` to `POST /v1/api-keys`. JSON output includes `data.next_command`. For a custom API server, the printed continuation and payment commands include the required `FLINT_BASE_URL`; keep that environment setting when using the saved key. If the project pins an OAuth context in `.flint/config.json`, run signup outside the project or remove that pin first. Make your first test payment with:
 
 ```sh
 flint payment-links create --name "Test payment" --item-name "Test payment" --amount 1000 --currency USD --open
@@ -531,7 +531,7 @@ Run `flint history` to list recent resource IDs. Pass the ID to the next command
 
 | Exit | Meaning |
 | --- | --- |
-| 0 | Success |
+| 0 | The request succeeded. A payment can still be declined. |
 | 1 | API refusal, invalid response, or webhook delivery error |
 | 2 | Invalid command, arguments, or input |
 | 3 | Authentication, permissions, or configuration error |
@@ -539,7 +539,13 @@ Run `flint history` to list recent resource IDs. Pass the ID to the next command
 | 5 | Network failure, timeout, or cancellation with no write applied |
 | 6 | Wait condition or expected event count unmet |
 | 7 | A write may have taken effect. Check before retrying. |
-| 70 | Internal CLI error |
+| 70 | Internal CLI error, including a missing or unsupported platform binary |
+
+A declined payment can be a successful request. In that case `flint orders pay` exits 0. Save the response from `--output json` to `result.json` and check that the order was paid before fulfilling it.
+
+```sh
+jq -e '.data.order.payment_status == "paid"' result.json
+```
 
 Check `error.outcome` before following retry advice. For `GET`, `HEAD`, or a request that never went out, the value is `not_applied`. After a write, only a Flint error that explicitly says `not_applied` can rule out a change. A missing or unfamiliar value means `unknown`, even on a 4xx response. Exit 7 takes precedence over the usual exit code.
 
@@ -549,7 +555,7 @@ Check `error.outcome` before following retry advice. For `GET`, `HEAD`, or a req
 
 A later refusal, local error, or interrupt can't settle an earlier uncertain attempt. Only success or a Flint `not_applied` response with `Idempotency-Replayed: true` settles it. Each CLI invocation tracks its own attempts. A failed check in a new invocation says nothing about the earlier write.
 
-On 7, inspect the resource and request logs first. For keyed writes, `error.details.idempotency_key` holds the key sent and `error.details.retry_command` shows how to repeat the request. Review the command before running it. For `--input -`, supply the original JSON on stdin. Flint omits sensitive, unrecognized, or large inputs from the command. Keyless writes and raw routes outside the API snapshot have no replay guarantee. Never start a replacement while the first write is unresolved.
+On 7, inspect the resource and request logs first. For keyed writes, `error.details.idempotency_key` holds the key sent and `error.details.retry_command` shows how to repeat the request. The command is for POSIX shells. Review it before running it. For `--input -`, supply the original JSON on stdin. Flint omits sensitive, unrecognized, or large inputs from the command. Keyless writes and raw routes outside the API snapshot have no replay guarantee. Never start a replacement while the first write is unresolved.
 
 `error.details.recovery_reads` lists available checks. For a payment confirmation or capture, read the payment intent. For an order payment, read the order and list payment attempts by key. For a refund, list refunds by key. An empty list doesn't prove the write had no effect.
 
@@ -576,7 +582,7 @@ fi
 exit "$status"
 ```
 
-JSON errors include `type`, `code`, `message`, `outcome`, `unanswered`, `retryable`, and `details` under `error`. Look for `param`, `request_id`, `http_status`, and `retry_after_ms` when available. Unknown commands and flags include the input and suggestions. Failed waits include the conditions, observed values, and last resource. For pagination, `--wait-for`, `listen`, and `trigger`, the outcome describes the failed request. Earlier steps can still have succeeded.
+JSON errors include `type`, `code`, `message`, `outcome`, `unanswered`, `retryable`, and `details` under `error`. Look for `param`, `request_id`, `http_status`, and `retry_after_ms` when available. Unknown commands and flags include the input and suggestions. Failed waits include the conditions, observed values, and last resource. For pagination, `--wait-for`, `listen`, `trigger`, and `license-key-pools add-keys --file`, the outcome describes the failed request. Earlier steps or batches may have succeeded. To resume a license key import within 24 hours, use the unchanged file and the original upload key in `error.details.upload.idempotency_key`. The CLI derives a separate key for each batch.
 
 `--timeout` defaults to 150 seconds per operation, including retries. MCP sets this budget at server startup. The CLI makes up to three attempts for reads and documented keyed writes, honoring `Retry-After` or backing off with jitter. It can retry a connection failure, a Flint `same_request` response, or a response without a Flint envelope on HTTP 429, 500, 502, 503, or 504. The HTTP transport never retries a write on its own.
 

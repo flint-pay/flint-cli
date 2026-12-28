@@ -137,7 +137,7 @@ func TestMCPErrorsWriteOutcomeRequiresTargetDispatch(t *testing.T) {
 			}
 			envelope := mcpErrorJSON(t, app.mcpCommandError(cmd, args, opts, outcome, mcpPolicy{allowDestructive: true}, ""))
 			if scenario == "target unavailable" {
-				if writes.Load() == 0 || !outcome.cliError.requestSent || lookupPathValue(envelope, "cli.outcome") != "unknown" || lookupPathValue(envelope, "cli.idempotency_key") != "dispatch-key" || lookupPathValue(envelope, "cli.unanswered") != true || !strings.Contains(fmt.Sprint(lookupPathValue(envelope, "cli.retry_command")), "dispatch-key") {
+				if lookupPathValue(envelope, "error.details.0.retry_command") != nil || writes.Load() == 0 || !outcome.cliError.requestSent || lookupPathValue(envelope, "cli.outcome") != "unknown" || lookupPathValue(envelope, "cli.idempotency_key") != "dispatch-key" || lookupPathValue(envelope, "cli.unanswered") != true || !strings.Contains(fmt.Sprint(lookupPathValue(envelope, "cli.retry_command")), "dispatch-key") {
 					t.Fatalf("target write lost dispatch facts: writes=%d result=%#v", writes.Load(), envelope)
 				}
 				return

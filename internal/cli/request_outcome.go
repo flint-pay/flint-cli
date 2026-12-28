@@ -64,23 +64,50 @@ var (
 
 // Proxy JSON can contain its own error object. Require the standard Flint
 // envelope before trusting either the refusal or its outcome.
-func (previous writeOutcome) answer(value any, form, replayed bool) writeOutcome {
-	raw := mcpObject(value)["error"]
-	if code, ok := raw.(string); form && ok && oauthErrorCode.MatchString(code) {
-		return writeOutcome{unknown: true, unanswered: previous.unanswered}
-	}
-	e := mcpObject(raw)
+func flintErrorEnvelope(value any, status int) map[string]any {
+	e := mcpObject(mcpObject(value)["error"])
 	code, _ := e["code"].(string)
 	id, _ := e["request_id"].(string)
 	_, message := e["message"].(string)
 	_, retry := mcpObject(e["remediation"])["retry"].(string)
-	if !flintErrorCode.MatchString(code) || !flintRequestID.MatchString(id) || !message || !retry {
-		return writeOutcome{true, true}
+	if !flintErrorCode.MatchString(code) || !message || !retry {
+		return nil
+	}
+	if !flintRequestID.MatchString(id) && !firewallRefusal(e, status) {
+		return nil
 	}
 	for _, name := range []string{"type", "error_source", "doc_url"} {
 		if text, _ := e[name].(string); text == "" {
-			return writeOutcome{true, true}
+			return nil
 		}
+	}
+	return e
+}
+
+// The firewall answers before the origin assigns a request ID. Only this
+// refusal may omit the field entirely. A null or invalid ID still fails.
+func firewallRefusal(e map[string]any, status int) bool {
+	_, hasID := e["request_id"]
+	if hasID || status != 403 || e["code"] != "FORBIDDEN" || e["type"] != "authorization_error" || remediationRetry(e["remediation"]) != "none" {
+		return false
+	}
+	details, _ := e["details"].([]any)
+	for _, item := range details {
+		d := mcpObject(item)
+		if d["code"] == "FORBIDDEN" && d["reason"] == "request_blocked" {
+			return true
+		}
+	}
+	return false
+}
+
+func (previous writeOutcome) answer(value any, status int, form, replayed bool) writeOutcome {
+	if code, ok := mcpObject(value)["error"].(string); form && ok && oauthErrorCode.MatchString(code) {
+		return writeOutcome{unknown: true, unanswered: previous.unanswered}
+	}
+	e := flintErrorEnvelope(value, status)
+	if e == nil {
+		return writeOutcome{true, true}
 	}
 	if e["outcome"] == "not_applied" && (!previous.unknown || replayed) {
 		return writeOutcome{}
@@ -138,10 +165,16 @@ func (h *requestHistory) finalError(ctx context.Context, e *CLIError, method, pa
 			break
 		}
 	}
+	remediation := map[string]any{"retry": "none"}
+	if !h.unanswered {
+		if steps, _ := mcpObject(e.apiError["remediation"])["next_steps"].(string); strings.TrimSpace(steps) != "" {
+			remediation["next_steps"] = steps
+		}
+	}
 	details := map[string]any{
 		"outcome": "unknown", "retry": "none", "attempt_count": len(h.attempts), "attempts": h.attempts,
 		"request_ids": append([]string{}, h.requestIDs...), "recovery_reads": reads,
-		"remediation": map[string]any{"retry": "none"},
+		"remediation": remediation,
 	}
 	if key != "" {
 		details["idempotency_key"] = key

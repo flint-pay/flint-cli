@@ -20,7 +20,7 @@ func mcpSecretField(name string) bool {
 	switch name {
 	case "page_token", "next_page_token", "previous_page_token":
 		return false
-	case "secret_key", "authorization", "admission_code", "device_code", "user_code",
+	case "secret_key", "authorization", "admission_code", "verification_code", "device_code", "user_code",
 		"test_authorization_code", "live_authorization_code", "verification_uri_complete",
 		"access_url", "access_link", "password", "private_key", "secrets",
 		"clientsecret", "secretkey", "accesskey", "accesstoken", "refreshtoken", "signingsecret":

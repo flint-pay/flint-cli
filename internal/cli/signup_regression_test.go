@@ -76,7 +76,7 @@ func TestSignupConcurrentAttemptsUseLatestCounter(t *testing.T) {
 	var requests atomic.Int32
 	app, _, _ := signupFlowApp(t, func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
-		signupFlowReject(w, "INVALID_VERIFICATION", "Incorrect verification code.")
+		signupFlowReject(w, "verification_code")
 	})
 	pending := signupTestPending()
 	if e := app.replaceSignupChallenge("default", nil, pending); e != nil {
@@ -97,7 +97,7 @@ func TestSignupConcurrentAttemptsUseLatestCounter(t *testing.T) {
 	}
 	close(barrier)
 	for i := 0; i < 6; i++ {
-		if e := <-results; e == nil || (e.Code != "INVALID_VERIFICATION" && e.Code != "VERIFICATION_ATTEMPTS_EXCEEDED") {
+		if e := <-results; e == nil || (e.Code != "INVALID_REQUEST" && e.Code != "VERIFICATION_ATTEMPTS_EXCEEDED") {
 			t.Fatalf("attempt error = %v", e)
 		}
 	}
@@ -115,7 +115,7 @@ func TestSignupCompletionPreservesNewerProgress(t *testing.T) {
 			fmt.Fprint(w, `{"data":{"verification_token":"synthetic-newer"}}`)
 			return
 		}
-		if r.URL.Path == "/v1/sandboxes/test_new/api-keys" {
+		if r.URL.Path == "/v1/api-keys" {
 			close(issuing)
 			<-release
 		}
@@ -172,7 +172,7 @@ func TestSignupTransportFailureReplaysBeforeCorrectCode(t *testing.T) {
 						w.Header().Set("Idempotency-Replayed", "true")
 					}
 					if code != "123456" {
-						signupFlowReject(w, "INVALID_VERIFICATION", "Incorrect verification code.")
+						signupFlowReject(w, "verification_code")
 					} else {
 						correctRequests++
 						fmt.Fprint(w, `{"data":{"onboarding_session_token":"synthetic-session"}}`)

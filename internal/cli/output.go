@@ -108,18 +108,35 @@ func (a *App) writeError(err *CLIError, opts Options) {
 		_ = writeJSON(writer, display)
 		return
 	}
-	fmt.Fprintln(a.Stderr, redactText(err.Message))
+	message := err.Message
+	// Keep an answered refusal and Flint's advice together, before the
+	// CLI's explanation of why the write may still have taken effect.
+	stepsFirst := false
+	if err.ExitCode == ExitUnknown && !err.unanswered {
+		steps, _ := mcpObject(mcpObject(err.Details)["remediation"])["next_steps"].(string)
+		if refusal, _ := err.apiError["message"].(string); refusal != "" && steps != "" {
+			if before, after, ok := strings.Cut(message, refusal); ok {
+				message = before + refusal + "\nNext: " + terminalSafe(steps) + "\n" + strings.TrimSpace(after)
+				stepsFirst = true
+			}
+		}
+	}
+	fmt.Fprintln(a.Stderr, redactText(message))
 	if err.RequestID != "" {
 		fmt.Fprintf(a.Stderr, "Request ID: %s\n", redactText(err.RequestID))
 	}
 	if details, ok := err.Details.(map[string]any); ok {
 		if err.idempotencyKey != "" {
-			fmt.Fprintln(a.Stderr, "Idempotency key: "+terminalSafe(redactText(err.idempotencyKey)))
+			label := "Idempotency key: "
+			if details["upload"] != nil {
+				label = "Batch key sent: "
+			}
+			fmt.Fprintln(a.Stderr, label+terminalSafe(redactText(err.idempotencyKey)))
 		}
 		if err.retryCommand != "" {
 			fmt.Fprintln(a.Stderr, "Same request: "+err.retryCommand)
 		}
-		if remediation, ok := details["remediation"].(map[string]any); ok {
+		if remediation, ok := details["remediation"].(map[string]any); ok && !stepsFirst {
 			renderRemediation(a.Stderr, remediation)
 		}
 		if nested, ok := details["details"].(map[string]any); ok {

@@ -238,7 +238,9 @@ func TestDXTimesAndNullWait(t *testing.T) {
 func TestDXErrorsPreserveAPIContext(t *testing.T) {
 	for _, status := range []int{403, 429, 500, 501, 502, 503, 504, 507} {
 		app, out, _ := testApp(t, "")
-		raw := map[string]any{"type": "api_error", "code": "TEST", "message": "test", "details": map[string]any{"original": "kept"}, "remediation": map[string]any{"next_actions": []any{map[string]any{"command": "existing"}}}}
+		raw := fixtureRefusal("TEST", "not_applied", "none")
+		raw["details"] = map[string]any{"original": "kept"}
+		raw["remediation"].(map[string]any)["next_actions"] = []any{map[string]any{"command": "existing"}}
 		e := apiErrorFromResponse(&apiResponse{Status: status, Headers: http.Header{}, Value: map[string]any{"error": raw}})
 		e = withIdempotencyRetryContext(e, "idem_test")
 		options := defaultOptions()

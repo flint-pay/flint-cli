@@ -62,15 +62,18 @@ func (a *App) executeLicenseKeyFile(ctx context.Context, cmd *Command, opts Opti
 	// its own key on transport retries, and replaying with the same seed and
 	// unchanged file must recover the original per-key outcomes.
 	seed := opts.IdempotencyKey
+	policy, _ := ctx.Value(terminalPolicyKey{}).(terminalPolicy)
+	policy.uploadPool = opts.Positionals[0]
 	batchNumber := 0
 	for batch := range slices.Chunk(keys, licenseKeyBatchSize) {
 		batchNumber++
 		body, _ := json.Marshal(map[string]any{"keys": batch, "seller_authorization_confirmed": true})
 		batchKey := fmt.Sprintf("flint-license-upload-%x", sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d", seed, batchNumber))))
-		resp, e := a.doRequestWithin(ctx, opts.Timeout, baseURL, credential, req.Method, req.Path, body, batchKey, opts.Debug)
-		if e == nil {
-			e = countLicenseKeyBatch(resp.Value, batch, occurrences, &counts)
+		policy.validate = func(value any) *CLIError {
+			return countLicenseKeyBatch(value, batch, occurrences, &counts)
 		}
+		batchCtx := context.WithValue(ctx, terminalPolicyKey{}, policy)
+		_, e := a.doRequestWithin(batchCtx, opts.Timeout, baseURL, credential, req.Method, req.Path, body, batchKey, opts.Debug)
 		if e != nil {
 			return nil, licenseKeyUploadError(e, seed, batchKey, batchNumber, counts)
 		}
@@ -104,7 +107,12 @@ func licenseKeyUploadError(e *CLIError, seed, batchKey string, batch int, counts
 	}
 	details["upload"] = map[string]any{"counts": counts, "batch": batch, "idempotency_key": seed}
 	e.Details = details
-	e.Message += fmt.Sprintf(" Before batch %d, %d keys were added, %d already existed, and %d were rejected. When retrying the upload within 24 hours, use the unchanged file and --idempotency-key %s.", batch, counts.Added, counts.Existing, counts.Rejected, terminalSafe(quoteRemediationArgument(seed)))
+	e.Message += fmt.Sprintf(" Before batch %d, %d keys were added, %d already existed, and %d were rejected.", batch, counts.Added, counts.Existing, counts.Rejected)
+	if e.retryCommand != "" {
+		e.Message += " To resume within 24 hours, use the unchanged file and the original upload key."
+	} else {
+		e.Message += " When retrying the upload within 24 hours, use the unchanged file and --idempotency-key " + terminalSafe(quoteRemediationArgument(seed)) + "."
+	}
 	if _, apiEnvelope := details["message"]; apiEnvelope {
 		details["message"] = e.Message
 	}

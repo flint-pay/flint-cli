@@ -51,11 +51,14 @@ func listenEndpointError(id, reason, message, cursor string) *CLIError {
 	e.Details = map[string]any{"reason": reason, "webhook_endpoint_id": id}
 	return e
 }
+func listenEndpointNotFound(id, cursor string) *CLIError {
+	return listenEndpointError(id, "not_found", fmt.Sprintf("Endpoint %s wasn't found in this merchant and sandbox.", id), cursor)
+}
 func (a *App) getListenEndpoint(ctx context.Context, opts Options, source listenDeliverySource, cursor string) (listenEndpoint, *CLIError) {
 	resp, e := a.doRequestWithin(ctx, opts.Timeout, source.baseURL, source.key, http.MethodGet, "/v1/webhook-endpoints/"+url.PathEscape(source.endpointID), nil, "", false)
 	if e != nil {
 		if e.HTTPStatus == 404 {
-			return listenEndpoint{}, listenEndpointError(source.endpointID, "not_found", fmt.Sprintf("Endpoint %s wasn't found in this merchant and sandbox.", source.endpointID), cursor)
+			return listenEndpoint{}, listenEndpointNotFound(source.endpointID, cursor)
 		}
 		return listenEndpoint{}, e
 	}
@@ -150,7 +153,7 @@ func (a *App) prepareListenEndpoint(ctx context.Context, opts Options, source li
 		}
 		resp, e := a.doRequestWithin(ctx, opts.Timeout, source.baseURL, source.key, http.MethodPatch, "/v1/webhook-endpoints/"+url.PathEscape(oldest.ID), body, key, false)
 		if e != nil {
-			if e.ExitCode != ExitUnknown && attempt == 0 && (e.Code == "VERSION_CONFLICT" || e.Code == "CONCURRENT_MODIFICATION") {
+			if !e.unanswered && attempt == 0 && (e.Code == "VERSION_CONFLICT" || e.Code == "CONCURRENT_MODIFICATION") {
 				source.endpointID = oldest.ID
 				refreshed, readErr := a.getListenEndpoint(ctx, opts, source, "")
 				if readErr != nil {

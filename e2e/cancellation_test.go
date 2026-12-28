@@ -43,7 +43,6 @@ for action in ('ctrl-c', 'sigint', 'sigterm', 'enter'):
             # ignored SIGINT. The CLI intentionally honors that disposition.
             signal.signal(signal.SIGINT, signal.SIG_DFL)
             os.execve(sys.argv[1], [sys.argv[1], 'auth', 'import'], env)
-        os.close(slave)
         try:
             output = b''
             # The CLI publishes the prompt after disabling echo. Wait for
@@ -54,9 +53,14 @@ for action in ('ctrl-c', 'sigint', 'sigterm', 'enter'):
             if action in ('ctrl-c', 'enter'):
                 os.write(master, b'synthetic-password' + (b'\x03' if action == 'ctrl-c' else b'\r'))
             else:
-                # A signal can overtake bytes still queued on a PTY and
-                # restore echo before the kernel processes them. Exercise
-                # external signals while the child waits at an empty prompt.
+                # Hold the reader still until the slave has processed the
+                # password with echo disabled. A signal can otherwise overtake
+                # the master's queued input and restore echo too early.
+                os.kill(pid, signal.SIGSTOP)
+                os.waitpid(pid, os.WUNTRACED)
+                os.write(master, b'synthetic-password')
+                assert select.select([slave], [], [], 3)[0], 'password did not reach the prompt'
+                os.kill(pid, signal.SIGCONT)
                 os.kill(pid, signal.SIGINT if action == 'sigint' else signal.SIGTERM)
             deadline = time.monotonic() + 3
             while time.monotonic() < deadline:
@@ -84,6 +88,7 @@ for action in ('ctrl-c', 'sigint', 'sigterm', 'enter'):
             if pid:
                 os.kill(pid, signal.SIGKILL)
                 os.waitpid(pid, 0)
+            os.close(slave)
             os.close(master)
 `, bin)
 	if output, err := command.CombinedOutput(); err != nil {

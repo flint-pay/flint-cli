@@ -136,7 +136,7 @@ func listenSigningReason(e *CLIError) string {
 	return ""
 }
 func (a *App) handleListenSigningFailure(ctx context.Context, opts Options, source listenDeliverySource, state *listenStreamState, event listenWebhookEvent, e *CLIError) *CLIError {
-	if e.ExitCode == ExitUnknown {
+	if e.unanswered {
 		return e
 	}
 	reason, apiReason := "", ""
@@ -162,6 +162,8 @@ func (a *App) handleListenSigningFailure(ctx context.Context, opts Options, sour
 		}
 	case e.HTTPStatus == 404 && e.Code == "RESOURCE_NOT_FOUND" && e.Param == "webhook_event_id":
 		reason = "event_not_found"
+	case e.HTTPStatus == 404 && e.Code == "RESOURCE_NOT_FOUND" && e.Param == "webhook_endpoint_id":
+		return listenEndpointNotFound(source.endpointID, state.cursor)
 	case e.HTTPStatus == 403 && e.Code == "FORBIDDEN":
 		state.cursor = event.WebhookEventID
 		state.processed++

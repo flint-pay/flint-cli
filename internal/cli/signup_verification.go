@@ -30,9 +30,6 @@ type SignupChallenge struct {
 	Merchant          map[string]string   `json:"merchant,omitempty"`
 	SessionToken      string              `json:"onboarding_session_token,omitempty"`
 	SessionExpiresAt  time.Time           `json:"onboarding_session_expires_at,omitempty"`
-
-	// A saved verification key without an answer may still be in flight.
-	VerificationAnswered bool `json:"verification_answered,omitempty"`
 }
 
 func sameSignupChallenge(left, right *SignupChallenge) bool {
@@ -201,7 +198,7 @@ func (a *App) verifySignupChallenge(reader *bufio.Reader, opts Options, profile 
 			if e == nil {
 				return verify, nil
 			}
-			if e.ExitCode == ExitUnknown || signupExistingAccount(e) {
+			if pending.VerificationKey != "" || signupExistingAccount(e) {
 				return nil, e
 			}
 			// Replay the exact unresolved request first. If it confirmed an old
@@ -215,11 +212,18 @@ func (a *App) verifySignupChallenge(reader *bufio.Reader, opts Options, profile 
 		incorrect, expired := signupVerificationFailure(verificationErr)
 		if expired {
 			if !interactive {
+				if verificationErr.ExitCode == ExitUnknown {
+					verificationErr.Message += " Start again with flint signup without --verification-code to send a new code."
+					return nil, verificationErr
+				}
 				return nil, configError("SIGNUP_VERIFICATION_EXPIRED", "Your email verification code has expired. Start again with flint signup without --verification-code to send a new code.", nil)
 			}
 			fmt.Fprint(a.Stderr, "Your email verification code has expired. Send a new code? [y/N]: ")
 			answer, err := reader.ReadString('\n')
 			if err != nil || (strings.ToLower(strings.TrimSpace(answer)) != "y" && strings.ToLower(strings.TrimSpace(answer)) != "yes") {
+				if verificationErr.ExitCode == ExitUnknown {
+					return nil, verificationErr
+				}
 				return nil, configError("SIGNUP_VERIFICATION_EXPIRED", "Start again with flint signup without --verification-code to send a new code.", err)
 			}
 			fresh, e := a.startSignupChallenge(profile, pending, pending, opts)
@@ -229,7 +233,11 @@ func (a *App) verifySignupChallenge(reader *bufio.Reader, opts Options, profile 
 			*pending = *fresh
 			fmt.Fprintln(a.Stderr, "A new verification code was sent to your email.")
 		} else {
-			if verificationErr.Code == "VERIFICATION_ATTEMPTS_EXCEEDED" || (incorrect && pending.Attempts >= 5) {
+			if signupAttemptsExhausted(verificationErr) || (incorrect && pending.Attempts >= 5) {
+				if verificationErr.ExitCode == ExitUnknown {
+					verificationErr.Message += " All 5 verification attempts have been used. Start again with flint signup without --verification-code to send a new code."
+					return nil, verificationErr
+				}
 				return nil, configError("VERIFICATION_ATTEMPTS_EXCEEDED", "All 5 verification attempts have been used. Start again with flint signup without --verification-code to send a new code.", nil)
 			}
 			if !incorrect || !interactive {
@@ -286,9 +294,16 @@ func (a *App) signupCommand(command, profile, baseURL string) string {
 	return command
 }
 
+func signupAttemptsExhausted(e *CLIError) bool {
+	return e.Code == "VERIFICATION_ATTEMPTS_EXCEEDED" || e.Code == "LIMIT_REACHED" && e.Param == "verification_token"
+}
+
 func signupVerificationFailure(e *CLIError) (incorrect, expired bool) {
 	if e.ExitCode == ExitNetwork {
 		return false, false
+	}
+	if e.Code == "INVALID_REQUEST" && e.Param == "verification_code" {
+		return true, false
 	}
 	text := strings.ToLower(e.Code + " " + e.Message)
 	expired = strings.Contains(text, "expired") && (strings.Contains(text, "verif") || strings.Contains(text, "code") || strings.Contains(text, "token"))
@@ -336,8 +351,7 @@ func (a *App) verifySignupAttempt(profile string, pending *SignupChallenge, code
 		} else {
 			replayedCode = current.VerificationCode
 		}
-		prior := writeOutcome{unknown: replayedCode != "", unanswered: replayedCode != "" && !current.VerificationAnswered}
-		current.VerificationAnswered = false
+		prior := writeOutcome{unknown: replayedCode != "", unanswered: replayedCode != ""}
 		current.Inputs = signupInputs(mergeSignupInputs(opts, current.Inputs))
 		// Persist the exact request before sending it, even if this process
 		// later times out or is interrupted before receiving the response.
@@ -346,9 +360,12 @@ func (a *App) verifySignupAttempt(profile string, pending *SignupChallenge, code
 		}
 		body, _ := json.Marshal(map[string]any{"verification_token": current.VerificationToken, "verification_code": current.VerificationCode})
 		response, verificationErr = a.signupRequestAfter(prior, current.BaseURL, "", http.MethodPost, "/v1/onboarding/verify-email", body, current.VerificationKey, opts)
-		confirmed := verificationErr == nil || verificationErr.ExitCode != ExitUnknown
-		if !confirmed {
-			current.VerificationAnswered = !verificationErr.unanswered
+		// A replay can tell us which code was rejected even when the API
+		// cannot rule out other effects (such as consuming an attempt).
+		confirmed := verificationErr == nil || !verificationErr.unanswered
+		if !confirmed && replayedCode != "" && verificationErr.replayRefused {
+			incorrect, expired := signupVerificationFailure(verificationErr)
+			confirmed = incorrect || expired || signupAttemptsExhausted(verificationErr)
 		}
 		if verificationErr == nil {
 			token, ok := firstStringAt(response.Value, "data.onboarding_session_token")
@@ -370,13 +387,13 @@ func (a *App) verifySignupAttempt(profile string, pending *SignupChallenge, code
 			} else {
 				incorrect, expired := signupVerificationFailure(verificationErr)
 				// Schema validation failures do not consume a server code attempt.
-				if incorrect && verificationErr.Code != "INVALID_REQUEST" {
+				if incorrect && (verificationErr.Code != "INVALID_REQUEST" || verificationErr.Param == "verification_code") {
 					current.Attempts++
 				}
 				if expired {
 					current.ExpiresAt = a.Now()
 				}
-				if verificationErr.Code == "VERIFICATION_ATTEMPTS_EXCEEDED" {
+				if signupAttemptsExhausted(verificationErr) {
 					current.Attempts = 5
 				}
 			}
@@ -414,8 +431,14 @@ func signupAccountError(e *CLIError) *CLIError {
 		// remediation attached to the error envelope.
 		copy := *e
 		if details, ok := e.Details.(map[string]any); ok {
-			copy.Details = copyMap(details)
-			delete(copy.Details.(map[string]any), "remediation")
+			clean := copyMap(details)
+			delete(clean, "remediation")
+			if original, ok := clean["last_error"].(map[string]any); ok {
+				last := copyMap(original)
+				delete(last, "remediation")
+				clean["last_error"] = last
+			}
+			copy.Details = clean
 		}
 		return &copy
 	}

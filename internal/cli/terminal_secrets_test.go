@@ -734,7 +734,7 @@ func TestTerminalJQRecoveryAfterVersionConflict(t *testing.T) {
 		}
 		keys = append(keys, r.Header.Get("Idempotency-Key"))
 		if len(keys) == 1 {
-			return outcomeResponse(409, "req_conflict", refusal("VERSION_CONFLICT", "not_applied", "after_refresh"))
+			return outcomeResponse(409, "req_conflict", refusal("VERSION_CONFLICT", "unknown", "after_refresh"))
 		}
 		return outcomeResponse(200, "req_updated", `{"data":{"webhook_endpoint_id":"whep_example","secret":"private-fixture"}}`)
 	})

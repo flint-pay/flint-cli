@@ -15,7 +15,7 @@ import (
 )
 
 var (
-	version    = "3.0.0-beta.1"
+	version    = "dev"
 	commit     = "unknown"
 	buildDate  = "unknown"
 	schemaHash = "development"

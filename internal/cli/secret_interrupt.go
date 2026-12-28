@@ -63,16 +63,23 @@ func (policy terminalPolicy) recoveryCommand(server, method, path, key string, b
 	if policy.sessionToken {
 		// Never substitute the merchant credential that started a workflow
 		// for the checkout or onboarding token scoped to this step.
-		opts = Options{Live: true}
+		opts = Options{Live: true, Reveal: opts.Reveal, SecretsFile: opts.SecretsFile}
 		prefix += `FLINT_ACCESS_TOKEN="${FLINT_ORIGINAL_TOKEN:?Set the original session token}" `
 	}
 	args := []string{"flint", "api", method, path}
+	if policy.uploadPool != "" {
+		args = []string{"flint", "license-key-pools", "add-keys", policy.uploadPool}
+		key = opts.IdempotencyKey
+	}
 	if strings.HasPrefix(key, "-") {
 		args = append(args, "--idempotency-key="+key)
 	} else {
 		args = append(args, "--idempotency-key", key)
 	}
 	args = append(args, "--confirm")
+	if opts.Reveal {
+		args = append(args, "--reveal")
+	}
 	if opts.Live {
 		args = append(args, "--live")
 	}
@@ -84,7 +91,9 @@ func (policy terminalPolicy) recoveryCommand(server, method, path, key string, b
 			args = append(args, option.name, option.value)
 		}
 	}
-	if len(body) > 0 {
+	if policy.uploadPool != "" {
+		args = append(args, "--file", lastRawOption(opts, "file"), "--seller-authorization-confirmed")
+	} else if len(body) > 0 {
 		input := "-"
 		var value any
 		if op, known := matchPublicOperation(method, path); known && len(body) <= 8192 && decodeJSONNumbers(body, &value) == nil {

@@ -809,7 +809,7 @@ func (a *App) consumeListenWebhookEvent(ctx context.Context, frame listenSSEFram
 	result := a.forwardListenPayload(ctx, opts.Timeout, forwardTo, source, event)
 	state.forwardEnded.Store(time.Now().UnixNano())
 	state.forwarding.Store(false)
-	if result.signingError != nil && result.signingError.ExitCode == ExitUnknown {
+	if result.signingError != nil && result.signingError.unanswered {
 		return result.signingError
 	}
 	if (result.err != nil || result.signingError != nil) && ctx.Err() != nil {

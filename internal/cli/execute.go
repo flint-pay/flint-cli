@@ -117,7 +117,7 @@ func (a *App) executeAPI(ctx context.Context, cmd *Command, runOpts *Options, re
 		return a.terminalResponse(cmd, opts, req.ArrayEditValue), nil
 	}
 	resp, e := a.doRequestWithin(ctx, opts.Timeout, baseURL, key, req.Method, req.Path, req.Body, req.IdempotencyKey, opts.Debug)
-	if e != nil && e.ExitCode != ExitUnknown && e.Code == "VERSION_CONFLICT" && hasArrayEdits(cmd, opts) {
+	if e != nil && !e.unanswered && e.Code == "VERSION_CONFLICT" && hasArrayEdits(cmd, opts) {
 		retryOpts := opts
 		if opts.Input != "" {
 			input, _ := json.Marshal(req.OriginalInput)

@@ -119,6 +119,11 @@ func fixtureRefusal(code, outcome, retry string) map[string]any {
 }
 
 func TestRequestOutcomeRequiresFlintAnswer(t *testing.T) {
+	firewall := fixtureRefusal("FORBIDDEN", "unknown", "none")
+	delete(firewall, "request_id")
+	firewall["type"] = "authorization_error"
+	firewall["details"] = []any{map[string]any{"code": "FORBIDDEN", "reason": "request_blocked"}}
+	block := jsonString(t, map[string]any{"error": firewall})
 	for _, tc := range []struct {
 		name       string
 		status     int
@@ -126,6 +131,10 @@ func TestRequestOutcomeRequiresFlintAnswer(t *testing.T) {
 		exit       int
 		unanswered bool
 	}{
+		{"firewall", 403, block, ExitUnknown, false},
+		{"wrong status", 400, block, ExitUnknown, true},
+		{"other reason", 403, strings.Replace(block, "request_blocked", "other", 1), ExitUnknown, true},
+		{"null id", 403, strings.Replace(block, `"error":{`, `"error":{"request_id":null,`, 1), ExitUnknown, true},
 		{"confirmed server error", 503, refusal("IDEMPOTENCY_RECOVERY_REQUIRED", "not_applied", "none"), ExitAPI, false},
 		{"confirmed sign-in", 401, refusal("INVALID_CREDENTIAL", "not_applied", "none"), ExitAuth, false},
 		{"confirmed missing", 404, refusal("RESOURCE_NOT_FOUND", "not_applied", "none"), ExitAPI, false},
@@ -347,7 +356,7 @@ func TestRequestOutcomeRequestIDsAndRetryStops(t *testing.T) {
 						response.Body = failingResponseBody{}
 						return response, nil
 					}
-					return outcomeResponse(503, "req_final", fmt.Sprintf(`{"error":{"type":"api_error","code":"SERVICE_UNAVAILABLE","message":"unavailable","remediation":{"retry":%q}}}`, retry)), nil
+					return outcomeResponse(503, "req_final", refusal("SERVICE_UNAVAILABLE", "unknown", retry)), nil
 				})}
 				_, e := app.doRequestWithin(t.Context(), 80*time.Second, "http://127.0.0.1:1", "", "POST", "/v1/refunds", []byte(`{}`), "saved-action", false)
 				want := 2
@@ -429,7 +438,7 @@ func TestRequestBudgetFederationObeysServerRetry(t *testing.T) {
 					}
 					w.WriteHeader(401)
 					if retry != "" {
-						fmt.Fprintf(w, `{"error":{"code":"TEST","remediation":{"retry":%q}}}`, retry)
+						fmt.Fprint(w, refusal("TEST", "unknown", retry))
 					}
 				}))
 				defer server.Close()

@@ -701,3 +701,19 @@ func TestTriggerRecoverySelection(t *testing.T) {
 		t.Fatalf("lost OAuth selection: %s", command)
 	}
 }
+
+func TestTriggerUnreadableWriteResult(t *testing.T) {
+	for _, step := range []triggerStep{
+		{Name: "customer", OperationID: "createCustomer", Outputs: map[string]string{"customer_id": "data.customer_id"}},
+		{Name: "checkout", OperationID: "createCheckoutSession", Secrets: map[string]string{"token": "data.checkout_auth_token"}},
+	} {
+		app, _, _ := testApp(t, "")
+		app.HTTPClient = &http.Client{Transport: listenRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return outcomeResponse(201, "req_step", `{"data":{}}`), nil
+		})}
+		_, e := app.runTrigger(t.Context(), triggerRecipe{Steps: []triggerStep{step}}, triggerEntry{}, defaultOptions(), AuthContext{}, "", "https://example.org", "run")
+		if e == nil || e.ExitCode != 7 || !e.unanswered || e.idempotencyKey != "run-"+step.Name || e.RequestID != "req_step" || e.HTTPStatus != 201 || !strings.Contains(e.retryCommand, "run-"+step.Name) {
+			t.Fatalf("%s: %+v", step.Name, e)
+		}
+	}
+}

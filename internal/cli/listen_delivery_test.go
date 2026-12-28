@@ -97,7 +97,9 @@ func TestListenSigningLimits(t *testing.T) {
 				calls++
 				if daily {
 					w.WriteHeader(409)
-					fmt.Fprint(w, `{"error":{"code":"LIMIT_REACHED","details":[{"reason":"webhook_listener_signatures_daily","limit":10000,"resets_at":"2026-11-13T00:00:00Z"}]}}`)
+					refused := fixtureRefusal("LIMIT_REACHED", "unknown", "none")
+					refused["details"] = []any{map[string]any{"reason": "webhook_listener_signatures_daily", "limit": 10000, "resets_at": "2026-11-13T00:00:00Z"}}
+					_ = json.NewEncoder(w).Encode(map[string]any{"error": refused})
 					return
 				}
 				if calls == 1 {
@@ -281,13 +283,15 @@ func TestListenDailyQuotaStopsBeforeAdvancingCursor(t *testing.T) {
 		default:
 			calls++
 			w.WriteHeader(409)
-			fmt.Fprint(w, `{"error":{"code":"LIMIT_REACHED","details":[{"reason":"webhook_listener_signatures_daily","limit":10000,"resets_at":"2026-11-13T00:00:00Z"}]}}`)
+			refused := fixtureRefusal("LIMIT_REACHED", "unknown", "none")
+			refused["details"] = []any{map[string]any{"reason": "webhook_listener_signatures_daily", "limit": 10000, "resets_at": "2026-11-13T00:00:00Z"}}
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": refused})
 		}
 	}))
 	defer server.Close()
 	app, out, _ := testApp(t, server.URL)
 	app.ForwardHTTPClient = &http.Client{Transport: listenRoundTripFunc(func(*http.Request) (*http.Response, error) { t.Error("forwarded without frame"); return nil, nil })}
-	if exit := app.Run([]string{"listen", "--forward-to", "http://localhost/hook", "--webhook-endpoint-id", "whep_fixture", "--max-events", "2", "--output", "ndjson"}); exit != ExitUnknown || !strings.Contains(out.String(), `"unanswered":true`) {
+	if exit := app.Run([]string{"listen", "--forward-to", "http://localhost/hook", "--webhook-endpoint-id", "whep_fixture", "--max-events", "2", "--output", "ndjson"}); exit != ExitUnknown || !strings.Contains(out.String(), `"unanswered":false`) {
 		t.Fatalf("exit=%d", exit)
 	}
 	checkpoint := findListenRecord(t, out.String(), "checkpoint")
