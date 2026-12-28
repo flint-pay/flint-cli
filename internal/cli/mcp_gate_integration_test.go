@@ -60,7 +60,7 @@ func TestMCPGatePreparedRequestIsApprovedOnce(t *testing.T) {
 			}
 			cmd, _ := app.Registry.ByName("refunds.create")
 			args := map[string]any{"order_id": "ord_fixture", "refund_type": "amount", "amount_money": map[string]any{"amount": 2500, "currency": "USD"}, "_flint": map[string]any{"confirm": true, "idempotency_key": "one-prepared-key"}}
-			if tc.environment == "live" {
+			if tc.environment != "sandbox" {
 				args["_flint"].(map[string]any)["live"] = true
 			}
 			asks := 0
@@ -90,7 +90,7 @@ func TestMCPGatePreparedRequestIsApprovedOnce(t *testing.T) {
 			})
 			session.configure(map[string]any{"elicitation": map[string]any{}}, latestMCPProtocolVersion)
 			ctx := context.WithValue(context.Background(), mcpSessionKey{}, session)
-			result := app.runMCPTool(ctx, cmd, args, defaultOptions(), mcpPolicy{allowLive: tc.environment == "live"}, false)
+			result := app.runMCPTool(ctx, cmd, args, defaultOptions(), mcpPolicy{allowLive: tc.environment != "sandbox"}, false)
 			if writes.Load() != int32(tc.writes) || asks != tc.asks || auths.Load() != 1 {
 				t.Fatalf("writes=%d asks=%d auths=%d result=%s", writes.Load(), asks, auths.Load(), mcpResultText(result))
 			}

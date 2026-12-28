@@ -67,7 +67,7 @@ func TestHeadlessCheckoutOriginJSONInput(t *testing.T) {
 				t.Fatal(err)
 			}
 			app.Stdin = strings.NewReader(string(raw))
-			argv = append(argv, "--input", "-", "--output", "json")
+			argv = append(argv, "--input", "-", "--output", "json", "--reveal")
 			if exit := app.Run(argv); exit != ExitOK || stderr.Len() != 0 {
 				t.Fatalf("exit=%d stdout=%s stderr=%s", exit, out, stderr)
 			}
@@ -162,7 +162,7 @@ func TestGiftCardChallengeErrorPreservesRemediation(t *testing.T) {
 				apiError["remediation"] = map[string]any{"next_actions": []any{map[string]any{
 					"action_type": "complete_gift_card_challenge",
 					"url":         "https://checkout.example.com/gift-card-challenge/opaque",
-				}}}
+				}, map[string]any{"action_type": "read", "url": "https://example.com/docs"}}}
 			}
 			calls := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -191,8 +191,10 @@ func TestGiftCardChallengeErrorPreservesRemediation(t *testing.T) {
 				t.Fatalf("key missing from challenge error: %s", out)
 			}
 			delete(actual, "details")
-			// No retry policy was supplied, so retain the server's remediation
-			// exactly without adding advice about resending this request.
+			// Only the gift card challenge URL is private. Keep the read URL intact.
+			if reason != "page_origin_required" {
+				lookupPathValue(apiError, "remediation.next_actions.0").(map[string]any)["url"] = mcpRedacted
+			}
 			apiError["http_status"] = float64(http.StatusBadRequest)
 			if calls != 1 || !reflect.DeepEqual(actual, apiError) {
 				t.Fatalf("calls=%d challenge error changed: %s", calls, out)

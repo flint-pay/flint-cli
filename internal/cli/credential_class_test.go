@@ -123,7 +123,7 @@ func TestCredentialClassCustomerRemediationParses(t *testing.T) {
 	if !strings.Contains(action["command"].(string), `--input '{"customer_id":"CUSTOMER_ID"}'`) {
 		t.Fatal(action)
 	}
-	parsed, opts, help, parseErr := parseInvocation(app.Registry, []string{"customer-sessions", "create", "--input", `{"customer_id":"cus_example"}`, "--field", "secret"})
+	parsed, opts, help, parseErr := parseInvocation(app.Registry, []string{"customer-sessions", "create", "--input", `{"customer_id":"cus_example"}`, "--reveal", "--field", "secret"})
 	if parseErr != nil || help || parsed.OperationID != "createCustomerSession" {
 		t.Fatalf("parsed=%+v help=%t error=%v", parsed, help, parseErr)
 	}

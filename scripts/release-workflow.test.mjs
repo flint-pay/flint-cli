@@ -69,6 +69,14 @@ test("npm is the single approval and every publisher depends on it", () => {
   assert.doesNotMatch(workflow, /CLI_RELEASE_REVIEW_|overwrite: true/);
 });
 
+test("both CLI images require a persistent destination for one-time secrets", () => {
+  for (const file of ["Dockerfile", ".github/release.Dockerfile"]) {
+    const source = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+    const runtime = source.split(/^FROM /im).at(-1);
+    assert.match(runtime, /^ENV FLINT_CLI_CONTAINER=true$/m, file);
+  }
+});
+
 test("install checks and publishers use the same immutable release artifact", () => {
   for (const name of ["sandbox-listener-e2e", "install-preflight", "npm", "docker", "publish-github", "homebrew"]) {
     const job = jobs.get(name);

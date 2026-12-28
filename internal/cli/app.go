@@ -8,8 +8,10 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"os/signal"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/flint-pay/flint-cli/internal/opindex"
@@ -99,6 +101,10 @@ func (a *App) Run(argv []string) int {
 	}
 	ctx = withOAuthContext(ctx, resolved.ContextID)
 	effective := resolveAPICommand(cmd, opts)
+	if e := a.prepareSecrets(effective, &opts); e != nil {
+		return a.fail(e, opts)
+	}
+	defer opts.secrets.close()
 	paths, pathErr := outputPaths(opts)
 	if pathErr != nil {
 		return a.fail(pathErr, opts)
@@ -158,6 +164,9 @@ func (a *App) Run(argv []string) int {
 		// override its per-call decision, including for unverified tokens.
 		opts.Live = normalizeEnvironment(authContext.Environment) != "sandbox"
 	}
+	if authContext.AuthType == "none" && authContext.Environment == environmentUnverified && opts.requiresResourceAccess() && !opts.Live {
+		return a.fail(configError("LIVE_ACKNOWLEDGEMENT_REQUIRED", "Flint can't tell whether the supplied IDs or refresh token access live data. Add --live even if you expect a sandbox.", nil), opts)
+	}
 	affinity := effective.EnvironmentAffinity
 	if effective.OperationID == "authorizePartnerInstall" {
 		// The browser entry point is public, but a live authorization still
@@ -185,7 +194,7 @@ func (a *App) Run(argv []string) int {
 			return a.fail(e, opts)
 		}
 	}
-	value, runErr := a.executeAPI(ctx, effective, opts, resolved, authContext, key, baseURL)
+	value, runErr := a.executeAPI(ctx, effective, &opts, resolved, authContext, key, baseURL)
 	if runErr != nil {
 		if runErr.ExitCode == ExitWait && value != nil && opts.Output == "human" {
 			if e := a.writeResult(value, cmd, opts); e != nil {
@@ -199,14 +208,38 @@ func (a *App) Run(argv []string) int {
 	if _, ok := value.(outputHandled); ok {
 		return ExitOK
 	}
-	if !opts.DryRunClient() && effective.Mutation {
-		if err := a.recordHistory(value, effective.CanonicalName, historyScopeFromResolved(resolved)); err != nil && !opts.Quiet {
+	output := *a
+	applied := !opts.DryRunClient() && effective.Mutation
+	if applied && a.mcpGate == nil {
+		// The write finished despite an earlier interrupt. History and jq
+		// must still be able to use its successful response.
+		if ctx.Err() != nil {
+			output.Context = context.WithoutCancel(ctx)
+		}
+		// Let stdout return EPIPE so we can report success on stderr.
+		brokenPipe := make(chan os.Signal, 1)
+		signal.Notify(brokenPipe, syscall.SIGPIPE)
+		defer signal.Stop(brokenPipe)
+	}
+	if applied {
+		history := value
+		if opts.Reveal || a.mcpGate != nil {
+			history = maskedHistory(effective.OperationID, value)
+		}
+		if err := output.recordHistory(history, effective.CanonicalName, historyScopeFromResolved(resolved)); err != nil && !opts.Quiet {
 			fmt.Fprintln(a.Stderr, "warning: could not record resource history: "+err.Error())
 		}
 	}
-	if e := a.writeResult(value, cmd, opts); e != nil {
-		// Preserve recovery information if presentation fails after the write.
-		e.requestSent = effective.Mutation && !opts.DryRunClient()
+	if opts.secrets != nil && opts.secrets.writeErr != nil {
+		err := opts.secrets.writeErr
+		e := configError("SECRETS_FILE_WRITE_FAILED", "Flint could not save the requested secrets file. "+terminalSafe(err.Error()), err)
+		return a.fail(appliedOutputError(e, effective, value, opts), opts)
+	}
+	if e := output.writeResult(value, cmd, opts); e != nil {
+		if applied && a.mcpGate == nil {
+			return a.fail(appliedOutputError(e, effective, value, opts), opts)
+		}
+		e.requestSent = applied
 		return a.fail(withIdempotencyRetryContext(e, opts.IdempotencyKey), opts)
 	}
 	return ExitOK
@@ -433,12 +466,16 @@ func (a *App) printCommandHelp(cmd *Command) {
 
 	fmt.Fprintln(a.Stdout, cmd.Description)
 	if optionalAuth(cmd) {
-		fmt.Fprintln(a.Stdout, "Credential: an API key is optional. Without a credential, supply the license key and product IDs. The first product ID selects the environment.")
+		fmt.Fprintln(a.Stdout, "Credential: an API key is optional. Without a credential, supply the license key, product IDs and --live. The first product ID selects the environment.")
 	}
 	switch cmd.OperationID {
 	case "listSandboxes":
 		fmt.Fprintln(a.Stdout, "Use a live credential and pass --live to list sandboxes.")
-	case "revealLicenseKey", "rotateLicenseKeyKey":
+	case "refreshCustomerSession":
+		fmt.Fprintln(a.Stdout, "Pass --live because the refresh token can select a live session.")
+	case "resolvePaymentLink", "resolveShop":
+		fmt.Fprintln(a.Stdout, "Pass --live because the offer can create a live checkout session.")
+	case "revealLicenseKey":
 		fmt.Fprintln(a.Stdout, "The response prints a full license key. Keep the output private.")
 	}
 	if cmd.Audience == "buyer" {
@@ -490,6 +527,9 @@ func (a *App) printCommandHelp(cmd *Command) {
 	fmt.Fprintln(a.Stdout, "  --merchant/--sandbox select partner targets; other credentials must match these guards.")
 	fmt.Fprintln(a.Stdout, "  --credential-store keyring|file  Credential backend (or FLINT_CREDENTIAL_STORE; defaults to the profile store or keyring)")
 	var capabilities []string
+	if !cmd.Local {
+		capabilities = append(capabilities, "--reveal (print hidden response secrets)", "--secrets-file PATH (save secrets to a new private file)")
+	}
 	if cmd.Supports.IdempotencyKey {
 		capabilities = append(capabilities, "--idempotency-key KEY")
 	}

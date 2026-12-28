@@ -57,7 +57,7 @@ func TestRawOAuthCommandsSendFormRequests(t *testing.T) {
 			app.Stdin = strings.NewReader(string(input))
 			argv := []string{"api", "post", test.path}
 			argv = append(argv, "--input", "-", "--confirm", "--output", "json")
-			if code := app.Run(argv); code != ExitOK || calls != 1 || !strings.Contains(stdout.String(), "synthetic_response") {
+			if code := app.Run(argv); code != ExitOK || calls != 1 || strings.Contains(stdout.String(), "synthetic_response") || !strings.Contains(stdout.String(), mcpRedacted) {
 				t.Fatalf("exit=%d calls=%d stdout=%s stderr=%s", code, calls, stdout, stderr)
 			}
 		})

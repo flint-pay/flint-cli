@@ -75,9 +75,9 @@ func mcpInstructions(policy mcpPolicy) string {
 	if policy.readOnly {
 		writes = "This server is read-only: it has no write tool."
 	}
-	live := "Live (production) credentials are refused; only the user can allow them, by restarting the server with --allow-live."
+	live := "This server refuses live (production) and unverified credentials. Only the user can allow them by restarting it with --allow-live."
 	if policy.allowLive {
-		live = "Live (production) access is on: pass live: true on each call that uses a live credential."
+		live = "Live (production) access is on: pass live: true on each call that uses a live or unverified credential."
 	}
 	return strings.Join([]string{"Flint Pay server for the Flint API, using the credential the user started it with.", mode, "Money amounts are integer minor units: 2500 is 25.00 USD. Lists return one page, 10 resources unless you set page_size, and a next_page_token to pass as page_token. Use select to return only the fields you need.", writes, live, "A failed call returns {error, cli}. error is the Flint API error object. Follow error.remediation.retry and cli.next_actions; when a next action is for the user, stop and tell the user."}, " ")
 }
@@ -144,7 +144,7 @@ var mcpSelectionSources = map[string]string{"flag": "a command-line flag", "envi
 func licenseKeyMCPDescription(operationID string) string {
 	switch operationID {
 	case "validateLicenseKey":
-		return "Check a full license key against up to 20 accepted product IDs, optionally for a stored activation ID. Read is_valid and invalid_reason even on HTTP 200. An API key is optional. Without one, the first product selects the merchant and environment."
+		return "Check a full license key against up to 20 accepted product IDs, optionally for a stored activation ID. Read is_valid and invalid_reason even on HTTP 200. An API key is optional. Without one, the first product selects the merchant and environment, so MCP requires --allow-live and live: true."
 	case "createLicenseKeyActivation":
 		return "Register a device for a license key using its full key, accepted product IDs and device name. Reuse the same fingerprint for the same installation. Without a merchant credential, MCP requires live access and live: true because the product IDs can target live."
 	case "releaseLicenseKeyActivation":

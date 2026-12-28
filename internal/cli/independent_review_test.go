@@ -119,9 +119,9 @@ func TestMCPUnverifiedEnvironmentElicitsConfirmation(t *testing.T) {
 			defer server.Close()
 			app, _, _ := testApp(t, server.URL)
 			t.Setenv("FLINT_ACCESS_TOKEN", "synthetic-partner-token")
-			conn := startMCPTestConn(t, app, defaultOptions())
+			conn := startMCPTestConn(t, app, mcpServeOptions(t, "--allow-live"))
 			conn.initialize(`{"elicitation":{"form":{}}}`)
-			conn.send(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"flint_write","arguments":{"operation":"payment-intents.create","arguments":{"amount_money":{"amount":500,"currency":"USD"},"payment_options":["card"]},"idempotency_key":"saved-test-action-1","confirm":true}}}`)
+			conn.send(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"flint_write","arguments":{"operation":"payment-intents.create","arguments":{"amount_money":{"amount":500,"currency":"USD"},"payment_options":["card"]},"idempotency_key":"saved-test-action-1","live":true,"confirm":true}}}`)
 			request := conn.next()
 			if request["method"] != "elicitation/create" || writes != 0 || !strings.Contains(fmt.Sprint(lookupPathValue(request, "params.message")), "unverified") {
 				t.Fatalf("writes=%d request=%v", writes, request)

@@ -510,7 +510,7 @@ func (a *App) openListenStreamAttempt(ctx context.Context, baseURL, key, path, c
 		req.Header.Set("Last-Event-ID", cursor)
 	}
 	if debug {
-		fmt.Fprintf(a.Stderr, "debug: GET %s (webhook event stream)\n", path)
+		fmt.Fprintf(a.Stderr, "debug: GET %s (webhook event stream)\n", displayPath(path))
 	}
 	result := make(chan listenOpenResult)
 	abandoned := make(chan struct{})
@@ -564,6 +564,9 @@ func (a *App) openListenStreamAttempt(ctx context.Context, baseURL, key, path, c
 		}
 		var value any
 		_ = json.Unmarshal(raw, &value)
+		if policy, _ := ctx.Value(terminalPolicyKey{}).(terminalPolicy); !policy.reveal {
+			value = maskAPIError(value, nil, key, nil)
+		}
 		apiErr := apiErrorFromResponse(&apiResponse{Status: resp.StatusCode, Headers: resp.Header.Clone(), Raw: raw, Value: value})
 		partnerMerchantGuidance(apiErr, key)
 		// Stream opens are reads. Transient HTTP failures are safe to retry
@@ -784,8 +787,15 @@ func (a *App) consumeListenWebhookEvent(ctx context.Context, frame listenSSEFram
 		state.processed++
 		state.events++
 		state.cursor = event.WebhookEventID
-		record := map[string]any{"type": "event", "webhook_event_id": event.WebhookEventID, "event_type": event.EventType, "payload": event.Payload}
-		return a.writeListenRecord(opts, record, eventLabel+" "+listenPayloadSummary(event.Payload))
+		var payload any
+		if err := decodeJSONNumbers(event.Payload, &payload); err != nil {
+			return invalidResponseError("INVALID_STREAM_PAYLOAD", "Could not read the webhook delivery envelope.", err)
+		}
+		record := map[string]any{"type": "event", "webhook_event_id": event.WebhookEventID, "event_type": event.EventType, "payload": payload}
+		record = mcpObject(a.terminalResponse(&Command{OperationID: "listen"}, opts, record))
+		summary, _ := json.Marshal(record["payload"])
+		label := terminalSafe(fmt.Sprint(record["event_type"], " ", record["webhook_event_id"]))
+		return a.writeListenRecord(opts, record, label+" "+listenPayloadSummary(summary))
 	}
 	cursorBefore := state.cursor
 	state.forwarding.Store(true)
@@ -1179,6 +1189,11 @@ func (a *App) writeListenReconnect(opts Options, state *listenStreamState, cause
 }
 
 func (a *App) writeListenRecord(opts Options, record map[string]any, human string) *CLIError {
+	if !opts.Reveal && record["type"] != "event" {
+		masked, _ := maskResponse("", record, true)
+		record = mcpObject(masked)
+		human = redactText(human)
+	}
 	if opts.Output == "json" || opts.Output == "ndjson" {
 		if err := writeJSON(a.Stdout, record); err != nil {
 			return networkError("OUTPUT_WRITE_FAILED", "Could not write listener output.", err)

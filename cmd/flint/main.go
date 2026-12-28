@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -43,7 +44,7 @@ func run(argv []string) (exitCode int) {
 		fmt.Fprintln(os.Stderr, "Flint could not verify its embedded command catalog. Reinstall the CLI or regenerate the catalog before building.")
 		return cli.ExitSoftware
 	}
-	ctx, stop := signalContext(context.Background())
+	ctx, stop, waitForSecret := signalContext(context.Background())
 	defer stop()
 	app := cli.New(cli.BuildInfo{
 		Version:    version,
@@ -53,23 +54,34 @@ func run(argv []string) (exitCode int) {
 		SchemaHash: schemaHash,
 	})
 	app.Context = ctx
+	app.WaitForSecret = waitForSecret
 	return app.Run(argv)
 }
 
 // signalContext returns a context canceled by the first interrupt or
 // termination signal, which requests graceful cancellation. Duplicate signals
-// within duplicateSignalWindow are discarded; afterwards default handling is
-// restored, so another signal terminates the process.
-func signalContext(parent context.Context) (context.Context, func()) {
+// within duplicateSignalWindow are discarded. An in-flight secret handoff
+// needs cancellation to unwind the request and remove its reservation.
+func signalContext(parent context.Context) (context.Context, func(), func() <-chan struct{}) {
 	ctx, cancel := context.WithCancel(parent)
 	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	// Preserve nohup and the shell's handling of background jobs.
+	signal.Notify(signals, syscall.SIGTERM)
+	for _, sig := range []os.Signal{os.Interrupt, syscall.SIGHUP} {
+		if !signal.Ignored(sig) {
+			signal.Notify(signals, sig)
+		}
+	}
+	var waiting atomic.Bool
+	abort := make(chan struct{})
 	done := make(chan struct{})
 	go func() {
+		defer signal.Stop(signals)
+		defer close(abort)
+		var first os.Signal
 		select {
-		case <-signals:
+		case first = <-signals:
 		case <-done:
-			signal.Stop(signals)
 			return
 		}
 		cancel()
@@ -82,16 +94,28 @@ func signalContext(parent context.Context) (context.Context, func()) {
 			select {
 			case <-signals:
 			case <-window.C:
-				signal.Stop(signals)
+				// TERM and HUP get only this short grace period. After
+				// Ctrl-C keep receiving until the next deliberate signal.
+				if first == os.Interrupt && waiting.Load() {
+					select {
+					case <-signals:
+					case <-done:
+					}
+				}
 				return
 			}
 		}
 	}()
 	var once sync.Once
-	return ctx, func() {
+	stop := func() {
 		once.Do(func() {
 			close(done)
 			cancel()
 		})
 	}
+	waitForSecret := func() <-chan struct{} {
+		waiting.Store(true)
+		return abort
+	}
+	return ctx, stop, waitForSecret
 }

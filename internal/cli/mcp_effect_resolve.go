@@ -99,7 +99,16 @@ func (a *App) mcpResolvePreparedEffect(ctx context.Context, entry opindex.Entry,
 	}
 	// Dry runs without permitted authenticated reads remain useful, but explicitly
 	// state the missing amount. In particular, do not exchange offline workload tokens.
-	canRead := key != "" && key != workloadCredential && (normalizeEnvironment(auth.Environment) != "live" || a.mcpGate.policy.allowLive)
+	allowed := func(environment string) bool {
+		switch normalizeEnvironment(environment) {
+		case environmentUnverified:
+			return a.mcpGate.policy.allowLive && a.mcpGate.input.Live
+		case "live":
+			return a.mcpGate.policy.allowLive
+		}
+		return true
+	}
+	canRead := key != "" && key != workloadCredential && allowed(auth.Environment)
 	read := func(path string) map[string]any {
 		if !canRead {
 			return nil
@@ -135,7 +144,7 @@ func (a *App) mcpResolvePreparedEffect(ctx context.Context, entry opindex.Entry,
 				note = "Amount lookup refused (" + e.Code + "); correct the server's configured guards or credential."
 			}
 			key, baseURL = readKey, readBase
-			if normalizeEnvironment(envelope.Data.Environment) == "live" && !a.mcpGate.policy.allowLive {
+			if !allowed(envelope.Data.Environment) {
 				canRead = false
 			}
 			if a.mcpAuth != nil {

@@ -22,7 +22,8 @@ type outputHandled struct{}
 type paginationResultCheckKey struct{}
 type paginationResultCheck func(any, int) *CLIError
 
-func (a *App) executeAPI(ctx context.Context, cmd *Command, opts Options, resolved ResolvedConfig, authContext AuthContext, key, baseURL string) (any, *CLIError) {
+func (a *App) executeAPI(ctx context.Context, cmd *Command, runOpts *Options, resolved ResolvedConfig, authContext AuthContext, key, baseURL string) (any, *CLIError) {
+	opts := *runOpts
 	if listenForwarding(cmd, opts) && (opts.Live || normalizeEnvironment(authContext.Environment) == "live") {
 		return nil, listenTestModeRequired()
 	}
@@ -79,7 +80,18 @@ func (a *App) executeAPI(ctx context.Context, cmd *Command, opts Options, resolv
 				"skipped_checks": []string{"scopes", "merchant_guard", "sandbox_guard"},
 			})
 		}
-		return previewRequest(req, cmd, authContext, opts.Preview), nil
+		preview := previewRequest(req, cmd, authContext, opts.Preview)
+		if a.mcpGate != nil {
+			return preview, nil
+		}
+		data := mcpObject(preview["data"])
+		data["body"], _ = maskRequest(cmd.OperationID, data["body"])
+		data["path"] = displayPath(req.Path)
+		masked, _ := maskResponse("", preview, true)
+		return masked, nil
+	}
+	if a.mcpGate == nil {
+		ctx = context.WithValue(ctx, terminalPolicyKey{}, terminalPolicy{reveal: opts.Reveal, opts: &opts})
 	}
 	if cmd.CanonicalName == "listen" {
 		return a.executeListen(ctx, cmd, opts, req, key, baseURL)
@@ -97,7 +109,7 @@ func (a *App) executeAPI(ctx context.Context, cmd *Command, opts Options, resolv
 		return a.executeAllPages(ctx, cmd, opts, req, key, baseURL)
 	}
 	if req.ArrayEditNoop {
-		return req.ArrayEditValue, nil
+		return a.terminalResponse(cmd, opts, req.ArrayEditValue), nil
 	}
 	resp, e := a.doRequestWithin(ctx, opts.Timeout, baseURL, key, req.Method, req.Path, req.Body, req.IdempotencyKey, opts.Debug)
 	if e != nil && e.Code == "VERSION_CONFLICT" && hasArrayEdits(cmd, opts) {
@@ -105,6 +117,7 @@ func (a *App) executeAPI(ctx context.Context, cmd *Command, opts Options, resolv
 		if opts.Input != "" {
 			input, _ := json.Marshal(req.OriginalInput)
 			retryOpts.Input = string(input)
+			retryOpts.preflightInput = nil
 		}
 		retryOpts.IdempotencyKey = "" // The new version changes the body, so it needs a fresh replay key.
 		req, e = a.prepareRequest(ctx, cmd, retryOpts, resolved, key, baseURL)
@@ -112,7 +125,7 @@ func (a *App) executeAPI(ctx context.Context, cmd *Command, opts Options, resolv
 			return nil, e
 		}
 		if req.ArrayEditNoop {
-			return req.ArrayEditValue, nil
+			return a.terminalResponse(cmd, opts, req.ArrayEditValue), nil
 		}
 		resp, e = a.doRequestWithin(ctx, opts.Timeout, baseURL, key, req.Method, req.Path, req.Body, req.IdempotencyKey, opts.Debug)
 	}
@@ -120,6 +133,10 @@ func (a *App) executeAPI(ctx context.Context, cmd *Command, opts Options, resolv
 	if e != nil {
 		return nil, e
 	}
+	// Output recovery must use the key of the successful attempt, including
+	// when a version conflict required a new request body and key.
+	runOpts.IdempotencyKey = req.IdempotencyKey
+	resp.Value = a.terminalResponse(cmd, opts, resp.Value)
 	if opts.Open && opts.Output == "human" && !opts.NoInput && a.IsTTY() {
 		if target, ok := firstStringAt(resp.Value, "data.url", "data.checkout_session.url", "data.checkout_session.checkout_url"); ok {
 			opener := a.OpenBrowser
@@ -388,6 +405,9 @@ func (a *App) executeAllPages(ctx context.Context, cmd *Command, opts Options, r
 		if e != nil {
 			return nil, e
 		}
+		if stream {
+			resp.Value = a.terminalResponse(cmd, opts, resp.Value)
+		}
 		m, ok := resp.Value.(map[string]any)
 		if !ok {
 			return nil, invalidResponseError("INVALID_PAGINATION_RESPONSE", "List response is not an object.", nil)
@@ -462,13 +482,21 @@ func (a *App) executeAllPages(ctx context.Context, cmd *Command, opts Options, r
 	if opts.Limit == 0 {
 		delete(last, "next_page_token")
 	}
-	return last, nil
+	return a.terminalResponse(cmd, opts, last), nil
 }
 
 func (a *App) executeWait(ctx context.Context, cmd *Command, opts Options, req preparedRequest, key, baseURL string) (any, *CLIError) {
 	conditions, e := parseWaitConditions(opts.WaitFor)
 	if e != nil {
 		return nil, e
+	}
+	displayConditions := append([]string(nil), opts.WaitFor...)
+	for i, c := range conditions {
+		if maskedField(cmd, c.Path) {
+			displayConditions[i] = c.Path + "=" + mcpRedacted
+		} else {
+			displayConditions[i] = redactText(displayConditions[i])
+		}
 	}
 	bound := 2 * time.Minute
 	if opts.For > 0 {
@@ -481,7 +509,7 @@ func (a *App) executeWait(ctx context.Context, cmd *Command, opts Options, req p
 		remaining := deadline.Sub(a.Now())
 		if remaining <= 0 {
 			err := cliError(ExitWait, errorTypeWaitConditionUnmet, "WAIT_CONDITION_UNMET", "The wait bound passed before the requested condition was met.")
-			err.Details = map[string]any{"conditions": opts.WaitFor, "observed": observedConditions(last, conditions), "last": last}
+			err.Details = map[string]any{"conditions": displayConditions, "observed": observedConditions(last, conditions), "last": last}
 			return last, err
 		}
 		requestTimeout := min(opts.Timeout, remaining)
@@ -489,30 +517,32 @@ func (a *App) executeWait(ctx context.Context, cmd *Command, opts Options, req p
 		if requestErr != nil {
 			if !a.Now().Before(deadline) {
 				err := cliError(ExitWait, errorTypeWaitConditionUnmet, "WAIT_CONDITION_UNMET", "The wait bound passed before the requested condition was met.")
-				err.Details = map[string]any{"conditions": opts.WaitFor, "observed": observedConditions(last, conditions), "last": last}
+				err.Details = map[string]any{"conditions": displayConditions, "observed": observedConditions(last, conditions), "last": last}
 				return last, err
 			}
 			return last, requestErr
 		}
-		last, requestErr = prepareOptionalFields(resp.Value, cmd, opts)
+		raw, requestErr := prepareOptionalFields(resp.Value, cmd, opts)
+		last, _ = maskResponse(cmd.OperationID, raw, true)
 		if requestErr != nil {
 			return last, requestErr
 		}
-		matched, observed := conditionsMatch(last, conditions)
+		matched, _ := conditionsMatch(raw, conditions)
+		observed := observedConditions(last, conditions)
 		if matched {
-			return last, nil
+			return a.terminalResponse(cmd, opts, raw), nil
 		}
 		if terminallyImpossible(cmd, conditions, observed) {
 			err := cliError(ExitWait, errorTypeWaitConditionUnmet, "WAIT_CONDITION_IMPOSSIBLE", "The resource reached a terminal state that cannot satisfy the requested condition.")
-			err.Details = map[string]any{"conditions": opts.WaitFor, "observed": observed, "last": last}
+			err.Details = map[string]any{"conditions": displayConditions, "observed": observed, "last": last}
 			return last, err
 		}
-		if e := a.writeProgress(opts, map[string]any{"type": "wait", "conditions": opts.WaitFor, "observed": observed}, "Waiting for "+strings.Join(opts.WaitFor, ", ")); e != nil {
+		if e := a.writeProgress(opts, map[string]any{"type": "wait", "conditions": displayConditions, "observed": observed}, "Waiting for "+strings.Join(displayConditions, ", ")); e != nil {
 			return last, e
 		}
 		if !a.Now().Before(deadline) {
 			err := cliError(ExitWait, errorTypeWaitConditionUnmet, "WAIT_CONDITION_UNMET", "The wait bound passed before the requested condition was met.")
-			err.Details = map[string]any{"conditions": opts.WaitFor, "observed": observed, "last": last}
+			err.Details = map[string]any{"conditions": displayConditions, "observed": observed, "last": last}
 			return last, err
 		}
 		remaining = deadline.Sub(a.Now())
@@ -644,7 +674,7 @@ func (a *App) executeRawPagination(ctx context.Context, opts Options, req prepar
 		if e != nil {
 			return nil, e
 		}
-		if err := writeJSON(a.Stdout, resp.Value); err != nil {
+		if err := writeJSON(a.Stdout, a.terminalResponse(responseContract(ctx), opts, resp.Value)); err != nil {
 			return nil, networkError("OUTPUT_WRITE_FAILED", "Could not write paginated output.", err)
 		}
 		pages++

@@ -8,12 +8,14 @@ import (
 )
 
 var boolFlags = map[string]bool{
-	"quiet": true, "debug": true, "no-input": true, "live": true, "confirm": true,
+	"reveal": true,
+	"quiet":  true, "debug": true, "no-input": true, "live": true, "confirm": true,
 	"open": true, "all": true, "paginate": true, "preview": true, "clear": true,
 	"stdin": true, "fix": true, "help": true,
 }
 
 var globalFlags = map[string]bool{
+	"reveal": true, "secrets-file": true,
 	"credential-store": true,
 	"output":           true, "quiet": true, "debug": true, "no-input": true, "live": true,
 	"context": true, "sandbox": true, "merchant": true, "profile": true, "color": true, "confirm": true, "dry-run": true,
@@ -209,6 +211,10 @@ func setOption(o *Options, key, value string) *CLIError {
 		o.NoInput = boolValue
 	case "live":
 		o.Live = boolValue
+	case "reveal":
+		o.Reveal = boolValue
+	case "secrets-file":
+		o.SecretsFile = value
 	case "sandbox":
 		o.Sandbox = value
 	case "merchant":
@@ -357,6 +363,7 @@ func validateOptions(cmd *Command, o *Options, help bool) *CLIError {
 		{"dry-run", o.DryRun},
 		{"idempotency-key", o.IdempotencyKey},
 		{"field", o.Field},
+		{"secrets-file", o.SecretsFile},
 		{"jq", o.JQ},
 		{"page-token", o.PageToken},
 		{"input", o.Input},
@@ -364,6 +371,12 @@ func validateOptions(cmd *Command, o *Options, help bool) *CLIError {
 		if used(item.name) && strings.TrimSpace(item.value) == "" {
 			return usageError("INVALID_FLAG_VALUE", "--"+item.name+" must not be empty.", item.name)
 		}
+	}
+	if cmd.Local && (used("reveal") || used("secrets-file")) {
+		return usageError("UNSUPPORTED_FLAG", "--reveal and --secrets-file apply only to API responses.", "reveal")
+	}
+	if o.SecretsFile == "-" {
+		return usageError("INVALID_DESTINATION", "Choose a new file for --secrets-file. To print secrets, use --reveal.", "secrets-file")
 	}
 	if used("select") && len(o.Select) == 0 {
 		return usageError("INVALID_FLAG_VALUE", "--select must contain at least one field.", "select")
@@ -492,7 +505,7 @@ func validateOptions(cmd *Command, o *Options, help bool) *CLIError {
 	if !variadic && len(o.Positionals) > maxPositional {
 		return usageError("UNEXPECTED_ARGUMENT", "Unexpected argument: "+o.Positionals[maxPositional]+".", o.Positionals[maxPositional])
 	}
-	return nil
+	return o.prepareJQ()
 }
 
 func usageError(code, message, param string) *CLIError {

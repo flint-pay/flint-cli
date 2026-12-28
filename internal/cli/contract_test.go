@@ -1117,6 +1117,8 @@ func testApp(t *testing.T, baseURL string) (*App, *bytes.Buffer, *bytes.Buffer) 
 // still gets independent configuration, streams, and credential hooks.
 func testAppFromTemplate(t *testing.T, baseURL string, template *App) (*App, *bytes.Buffer, *bytes.Buffer) {
 	t.Helper()
+	t.Setenv("CI", "false")
+	t.Setenv("FLINT_CLI_CONTAINER", "")
 	t.Setenv("FLINT_API_KEY", "flint_test_test")
 	t.Setenv("FLINT_BASE_URL", baseURL)
 	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}

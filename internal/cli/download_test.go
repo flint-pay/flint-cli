@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,6 +44,31 @@ func TestSaveToDashWritesRawFileToStdout(t *testing.T) {
 	}
 	if _, err := os.Stat("-"); !os.IsNotExist(err) {
 		t.Fatalf("--save-to - created a file named -: %v", err)
+	}
+}
+
+func TestInvoicePDFTerminalOutput(t *testing.T) {
+	pdf := []byte("%PDF-1.7\nhttps://example.com/invoice/fixture\n%%EOF")
+	baseURL := pdfDownloadServer(t, pdf).URL
+	for _, buyer := range []bool{false, true} {
+		app, out, stderr := testApp(t, baseURL)
+		args := []string{"invoices", "pdf", "get", "inv_test"}
+		if buyer {
+			t.Setenv("FLINT_API_KEY", "")
+			t.Setenv("FLINT_ACCESS_TOKEN", "flint_cses_fixture")
+			args = append([]string{"me"}, args...)
+			args = append(args, "--live")
+		}
+		for _, flags := range [][]string{nil, {"--save-to", "-"}} {
+			out.Reset()
+			if exit := app.Run(append(args, flags...)); exit != ExitOK || !bytes.Equal(out.Bytes(), pdf) {
+				t.Fatalf("buyer=%t flags=%v exit=%d stderr=%s", buyer, flags, exit, stderr)
+			}
+		}
+		exit, body := runJSON(t, app, out, args...)
+		if exit != ExitOK || lookupPathValue(body, "data.content_base64") != base64.StdEncoding.EncodeToString(pdf) {
+			t.Fatalf("buyer=%t exit=%d stderr=%s output=%s", buyer, exit, stderr, out)
+		}
 	}
 }
 

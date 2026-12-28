@@ -93,19 +93,27 @@ func (a *App) writeError(err *CLIError, opts Options) {
 			e["details"] = map[string]any{}
 		}
 		writer := a.Stdout
-		if !opts.streamCommand && opts.Output == "ndjson" {
+		if !opts.streamCommand && opts.Output == "ndjson" || err.requestSent && err.Code == "OUTPUT_WRITE_FAILED" {
 			writer = a.Stderr
 		}
-		_ = writeJSON(writer, body)
+		var display any = body
+		if a.mcpGate == nil && !opts.Reveal {
+			if normalized, e := normalizeOutput(body); e == nil {
+				display, _ = maskResponse("", normalized, true)
+			} else {
+				display = map[string]any{"error": map[string]any{"code": "OUTPUT_ENCODING_FAILED"}}
+			}
+		}
+		_ = writeJSON(writer, display)
 		return
 	}
-	fmt.Fprintln(a.Stderr, err.Message)
+	fmt.Fprintln(a.Stderr, redactText(err.Message))
 	if err.RequestID != "" {
-		fmt.Fprintf(a.Stderr, "Request ID: %s\n", err.RequestID)
+		fmt.Fprintf(a.Stderr, "Request ID: %s\n", redactText(err.RequestID))
 	}
 	if details, ok := err.Details.(map[string]any); ok {
 		if err.idempotencyKey != "" && details["outcome"] != "unknown" {
-			fmt.Fprintln(a.Stderr, "Idempotency key: "+terminalSafe(err.idempotencyKey))
+			fmt.Fprintln(a.Stderr, "Idempotency key: "+terminalSafe(redactText(err.idempotencyKey)))
 		}
 		if remediation, ok := details["remediation"].(map[string]any); ok {
 			renderRemediation(a.Stderr, remediation)
@@ -175,6 +183,23 @@ func normalizeOutput(value any) (any, *CLIError) {
 	return value, nil
 }
 
+// Check syntax and function names before a command can send a request.
+// Embedded callers can also prepare a transform directly at output time.
+func (o *Options) prepareJQ() *CLIError {
+	if o.JQ == "" || o.jqCode != nil {
+		return nil
+	}
+	query, err := gojq.Parse(o.JQ)
+	if err != nil {
+		return usageError("INVALID_JQ", err.Error(), "jq")
+	}
+	o.jqCode, err = gojq.Compile(query)
+	if err != nil {
+		return usageError("JQ_EVALUATION_FAILED", err.Error(), "jq")
+	}
+	return nil
+}
+
 func applyOutputTransforms(ctx context.Context, value any, opts Options) (any, *CLIError) {
 	if len(opts.Select) > 0 || opts.Field != "" || opts.JQ != "" {
 		// Commands may build envelopes with typed Go values. Normalize through
@@ -209,11 +234,10 @@ func applyOutputTransforms(ctx context.Context, value any, opts Options) (any, *
 		}
 	}
 	if opts.JQ != "" {
-		query, err := gojq.Parse(opts.JQ)
-		if err != nil {
-			return nil, usageError("INVALID_JQ", err.Error(), "jq")
+		if e := opts.prepareJQ(); e != nil {
+			return nil, e
 		}
-		iter := query.RunWithContext(ctx, value)
+		iter := opts.jqCode.RunWithContext(ctx, value)
 		var values []any
 		outputBytes := 2 // JSON array delimiters.
 		for {
@@ -285,6 +309,52 @@ func applyCommandOutputTransforms(ctx context.Context, value any, cmd *Command, 
 	return applyOutputTransforms(ctx, value, opts)
 }
 
+// A presentation failure cannot change the outcome of a completed write.
+// Keep the original error code and key, but never attach retry instructions.
+func appliedOutputError(e *CLIError, cmd *Command, value any, opts Options) *CLIError {
+	var revealed *responseSecrets
+	if opts.Reveal {
+		value, revealed = maskResponse(cmd.OperationID, value, true)
+	}
+	message := "The request succeeded. Do not send it again. "
+	switch e.Code {
+	case "REVEAL_REQUIRED":
+		e.Code = "SECRET_FIELD_HIDDEN"
+		message += "Flint hid the selected value because it contains a secret."
+	case "JQ_EVALUATION_FAILED", "INVALID_JQ":
+		// A jq error can contain arbitrary text from the response.
+		message += "Flint could not apply --jq to the response."
+		if revealed != nil && opts.IdempotencyKey != "" && !unknownRawOperation(cmd) && (opts.secrets == nil || !opts.secrets.saved) {
+			for path := range revealed.fields {
+				if revealed.classes[path] == "save" {
+					message += " The idempotency key shown here can recover the one-time secret. Use the same credential, request body, and key without --jq."
+					break
+				}
+			}
+		}
+	default:
+		message += e.Message
+	}
+	details := map[string]any{}
+	if id := secretResourceID(cmd, value); id != "" && id != mcpRedacted {
+		details["resource_id"] = id
+		message += " Resource ID: " + terminalSafe(id)
+	}
+	if file := opts.secrets; file != nil && file.saved {
+		details["secrets_file"] = file.file.Name()
+		message += " Saved secrets: " + terminalSafe(file.file.Name())
+	}
+	if opts.IdempotencyKey != "" {
+		details["idempotency_key"] = opts.IdempotencyKey
+	}
+	retryable := false
+	return &CLIError{
+		Type: errorTypeConfiguration, ExitCode: ExitAuth, Code: e.Code, Param: e.Param,
+		Message: message, Details: details, Cause: e, requestSent: true,
+		idempotencyKey: opts.IdempotencyKey, retryable: &retryable,
+	}
+}
+
 func (a *App) writeResult(value any, cmd *Command, opts Options) *CLIError {
 	value, err := applyCommandOutputTransforms(a.commandContext(), value, cmd, opts)
 	if err != nil {
@@ -294,6 +364,15 @@ func (a *App) writeResult(value any, cmd *Command, opts Options) *CLIError {
 		values, ok := value.(fieldResults)
 		if !ok {
 			values = fieldResults{value}
+		}
+		// A future API can put a recognizable credential in a previously
+		// public field. Never pass that marker to a script as a usable value.
+		if !opts.Reveal && a.mcpGate == nil {
+			for _, v := range values {
+				if v == mcpRedacted {
+					return fieldRevealRequired()
+				}
+			}
 		}
 		for _, v := range values {
 			if text, ok := v.(string); ok {

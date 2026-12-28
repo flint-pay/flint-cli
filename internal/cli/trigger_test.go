@@ -153,6 +153,9 @@ func TestTriggerRecipeCallSequence(t *testing.T) {
 		t.Run(entry.Event, func(t *testing.T) {
 			recipe := triggerRecipes()[entry.Recipe]
 			fixtures := triggerFixtures()
+			// The next step still needs the real checkout credential. Even a
+			// second copy in an otherwise public response field must stay hidden.
+			fixtures["session"].(map[string]any)["request_id"] = "ckat_private_fixture"
 			count := 0
 			prefix := "trigger-test"
 			if !recipe.Resumable {
@@ -272,7 +275,11 @@ func TestTriggerRecipeCallSequence(t *testing.T) {
 				t.Errorf("bad output %s", out)
 			}
 			for i, record := range output.Data.Steps {
-				if record["request_id"] != "req_"+recipe.Steps[i].Name {
+				want := "req_" + recipe.Steps[i].Name
+				if recipe.Steps[i].Name == "session" {
+					want = mcpRedacted
+				}
+				if record["request_id"] != want {
 					t.Errorf("bad request id %v", record)
 				}
 			}

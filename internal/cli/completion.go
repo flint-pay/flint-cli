@@ -226,6 +226,8 @@ func completionFlagArguments(cmd *Command) []Arg {
 	add := func(flag string, values ...string) { args = append(args, Arg{Flag: flag, Enum: values}) }
 	if !cmd.Local {
 		add("--live")
+		add("--reveal")
+		add("--secrets-file")
 		add("--merchant")
 		add("--sandbox")
 		add("--timeout")

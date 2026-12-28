@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"time"
+
+	"github.com/itchyny/gojq"
 )
 
 const (
@@ -115,6 +117,9 @@ type Options struct {
 	Debug           bool
 	NoInput         bool
 	Live            bool
+	Reveal          bool
+	SecretsFile     string
+	secrets         *secretFile
 	Sandbox         string
 	Merchant        string
 	ContextID       string
@@ -125,6 +130,7 @@ type Options struct {
 	DryRun          string
 	IdempotencyKey  string
 	JQ              string
+	jqCode          *gojq.Code
 	Select          []string
 	Field           string
 	Expand          []string
@@ -139,6 +145,7 @@ type Options struct {
 	WaitFor         []string
 	Progress        string
 	Input           string
+	preflightInput  map[string]any // Reuse the exact JSON checked before authentication, including stdin.
 	Paginate        bool
 	Preview         bool
 	Clear           bool
@@ -186,6 +193,10 @@ type App struct {
 	runCommand                func(context.Context, string, ...string) ([]byte, error)
 	runtimeGOOS               string
 	runtimeGOARCH             string
+
+	// WaitForSecret tells the signal handler that a dispatched write still
+	// needs its response. Closing the returned channel stops that wait.
+	WaitForSecret func() <-chan struct{}
 }
 
 type CLIError struct {
