@@ -344,6 +344,11 @@ func (a *App) mcpAPIActions(e *CLIError, policy mcpPolicy, environment string) [
 		if !ok {
 			continue
 		}
+		// A refusal may concern only the last attempt. Keep recovery
+		// reads, but do not propose a replacement for an unresolved write.
+		if mcpErrorUnknown(e) && mcpActionMethod(action) != "GET" {
+			continue
+		}
 		text, _ := action["reason_message"].(string)
 		if text == "" {
 			text = "Follow the API's suggested action."
@@ -449,11 +454,7 @@ func (a *App) mcpRecoveryActions(cmd *Command, args map[string]any, policy mcpPo
 
 func (a *App) mcpNextActions(cmd *Command, args map[string]any, opts Options, policy mcpPolicy, e *CLIError, environment string) (actions []map[string]any) {
 	defer func() { a.mcpTargetActions(actions, args, policy) }()
-	// The last refusal may concern only one attempt. Its instructions
-	// cannot authorize a replacement for an unresolved write.
-	if !mcpErrorUnknown(e) {
-		actions = a.mcpAPIActions(e, policy, environment)
-	}
+	actions = a.mcpAPIActions(e, policy, environment)
 	credential := a.mcpCredentialAction(cmd, e, opts, environment)
 	if credential != nil {
 		actions = append(actions, credential)

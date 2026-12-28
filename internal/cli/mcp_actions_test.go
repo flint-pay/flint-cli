@@ -156,6 +156,7 @@ func TestMCPUnconfirmedOrderPayKeepsServerRecoveryRead(t *testing.T) {
 	raw := map[string]any{
 		"type": "conflict_error", "code": "IDEMPOTENCY_OUTCOME_UNCONFIRMED", "message": "The payment outcome is unclear.",
 		"remediation": map[string]any{"retry": "after_refresh", "next_actions": []any{
+			map[string]any{"method": "POST", "url": "/v1/orders/ord_synthetic/pay", "reason_message": "Use a new idempotency_key."},
 			map[string]any{"action_type": "list_order_payment_attempts", "method": "GET", "url": "/v1/orders/ord_synthetic/payment-attempts?idempotency_key=original-pay"},
 		}},
 	}
