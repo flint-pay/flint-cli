@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	apispec "github.com/flint-pay/flint-cli/internal/spec"
@@ -531,25 +532,28 @@ func TestWaitBoundPrintsLastResourceAndExitSix(t *testing.T) {
 }
 
 func TestWaitBoundCapsTheFirstResourceRequest(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/v1/auth-context" {
-			fmt.Fprint(w, authContextJSON("sandbox"))
-			return
+	app, stdout, stderr := testApp(t, "http://127.0.0.1:1")
+	synctest.Test(t, func(t *testing.T) {
+		reads := 0
+		app.HTTPClient = &http.Client{Transport: listenRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			switch r.URL.Path {
+			case "/v1/auth-context":
+				return outcomeResponse(200, "req_auth", authContextJSON("sandbox")), nil
+			case "/v1/payment-intents/pi_123":
+				reads++
+				<-r.Context().Done()
+				return nil, r.Context().Err()
+			default:
+				t.Fatalf("unexpected request: %s", r.URL.Path)
+				return nil, nil
+			}
+		})}
+		started := time.Now()
+		exit := app.Run([]string{"payment-intents", "get", "pi_123", "--wait-for", "status=succeeded", "--for", "25ms", "--timeout", "1s", "--output", "json"})
+		if elapsed := time.Since(started); exit != ExitWait || reads != 1 || elapsed != 25*time.Millisecond {
+			t.Fatalf("exit=%d reads=%d elapsed=%s stdout=%s stderr=%s", exit, reads, elapsed, stdout, stderr)
 		}
-		<-r.Context().Done()
-	}))
-	defer server.Close()
-
-	app, stdout, stderr := testApp(t, server.URL)
-	started := time.Now()
-	exit := app.Run([]string{"payment-intents", "get", "pi_123", "--wait-for", "status=succeeded", "--for", "25ms", "--timeout", "1s", "--output", "json"})
-	if exit != ExitWait {
-		t.Fatalf("exit=%d stdout=%s stderr=%s", exit, stdout, stderr)
-	}
-	if elapsed := time.Since(started); elapsed > 300*time.Millisecond {
-		t.Fatalf("first wait request exceeded the 25ms wait bound: %s", elapsed)
-	}
+	})
 }
 
 func TestUnknownCommandReturnsCanonicalSuggestions(t *testing.T) {

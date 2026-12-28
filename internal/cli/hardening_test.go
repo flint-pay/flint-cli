@@ -14,8 +14,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -847,10 +847,12 @@ func TestBoundedListenReportsOutputWriteFailure(t *testing.T) {
 }
 
 func TestSignupTransportTimeoutDoesNotIncludeHumanInputDelay(t *testing.T) {
-	var requests atomic.Int64
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		requests.Add(1)
+	requests := 0
+	app, stdout, stderr := signupFlowApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if err := r.Context().Err(); err != nil {
+			t.Fatalf("expired request to %s: %v", r.URL.Path, err)
+		}
+		requests++
 		switch r.URL.Path {
 		case "/v1/onboarding/start":
 			fmt.Fprint(w, `{"data":{"verification_token":"devver_123"}}`)
@@ -868,17 +870,16 @@ func TestSignupTransportTimeoutDoesNotIncludeHumanInputDelay(t *testing.T) {
 		default:
 			http.NotFound(w, r)
 		}
-	}))
-	defer server.Close()
-
-	app, stdout, stderr := testApp(t, server.URL)
-	t.Setenv("FLINT_API_KEY", "")
-	app.IsTTY = func() bool { return true }
-	app.Stdin = &delayedReader{delay: 40 * time.Millisecond, reader: strings.NewReader("482193\n")}
-	exit := app.Run([]string{"signup", "--email", "dev@example.com", "--first-name", "Ada", "--last-name", "Lovelace", "--timeout", "20ms", "--output", "human"})
-	if exit != ExitOK || requests.Load() != 5 || !strings.Contains(stdout.String(), "Your sandbox is ready for test payments.") {
-		t.Fatalf("exit=%d requests=%d stdout=%s stderr=%s", exit, requests.Load(), stdout, stderr)
-	}
+	})
+	synctest.Test(t, func(t *testing.T) {
+		started := time.Now()
+		app.IsTTY = func() bool { return true }
+		app.Stdin = &delayedReader{delay: 40 * time.Millisecond, reader: strings.NewReader("482193\n")}
+		exit := app.Run([]string{"signup", "--email", "dev@example.com", "--first-name", "Ada", "--last-name", "Lovelace", "--timeout", "20ms", "--output", "human"})
+		if time.Since(started) != 40*time.Millisecond || exit != ExitOK || requests != 5 || !strings.Contains(stdout.String(), "Your sandbox is ready for test payments.") {
+			t.Fatalf("exit=%d requests=%d stdout=%s stderr=%s", exit, requests, stdout, stderr)
+		}
+	})
 }
 
 func TestSignupHumanActionBeforeInitialKeyFailsWithActionableState(t *testing.T) {

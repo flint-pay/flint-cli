@@ -18,6 +18,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -367,25 +368,36 @@ func TestListenReconnectsAfterTransientStreamReadError(t *testing.T) {
 }
 
 func TestListenTimeoutBoundsStreamResponseHeaders(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/auth-context" {
-			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprint(w, authContextJSON("sandbox"))
-			return
+	app, _, stderr := testApp(t, "http://127.0.0.1:1")
+	synctest.Test(t, func(t *testing.T) {
+		var opens atomic.Int32
+		app.HTTPClient = &http.Client{Transport: listenRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			switch r.URL.Path {
+			case "/v1/auth-context":
+				return outcomeResponse(200, "req_auth", authContextJSON("sandbox")), nil
+			case "/v1/webhook-endpoints/whep_fixture":
+				w := httptest.NewRecorder()
+				writeListenEndpoint(w, "whep_fixture")
+				return w.Result(), nil
+			case "/v1/webhook-events/stream":
+				// A reconnect can hit the overall --for deadline first.
+				first := opens.Add(1) == 1
+				started := time.Now()
+				<-r.Context().Done()
+				if elapsed := time.Since(started); first && elapsed != 100*time.Millisecond {
+					t.Errorf("stream header timeout after %s", elapsed)
+				}
+				return nil, r.Context().Err()
+			default:
+				t.Errorf("unexpected request: %s", r.URL.Path)
+				return nil, fmt.Errorf("unexpected request")
+			}
+		})}
+		exit := app.Run([]string{"listen", "--webhook-endpoint-id", "whep_fixture", "--forward-to", "http://127.0.0.1:1/webhooks", "--timeout", "100ms", "--for", "400ms"})
+		if opens.Load() == 0 || exit != ExitNetwork || !strings.Contains(stderr.String(), "Timed out waiting") {
+			t.Fatalf("exit=%d stderr=%s", exit, stderr)
 		}
-		if r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/v1/webhook-endpoints/") {
-			writeListenEndpoint(w, "whep_fixture")
-			return
-		}
-		<-r.Context().Done()
-	}))
-	defer server.Close()
-
-	app, _, stderr := testApp(t, server.URL)
-	exit := app.Run([]string{"listen", "--webhook-endpoint-id", "whep_fixture", "--forward-to", "http://127.0.0.1:1/webhooks", "--timeout", "100ms", "--for", "400ms"})
-	if exit != ExitNetwork || !strings.Contains(stderr.String(), "Timed out waiting") {
-		t.Fatalf("exit=%d stderr=%s", exit, stderr)
-	}
+	})
 }
 
 func TestOpenListenStreamTimeoutDoesNotWaitForTransportCancellation(t *testing.T) {
