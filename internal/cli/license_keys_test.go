@@ -403,18 +403,19 @@ func TestLicenseUploadRecoversOnlyWithUnchangedFile(t *testing.T) {
 			})}
 			exit := app.Run([]string{"license-key-pools", "add-keys", "lkp_fixture", "--file", file, "--seller-authorization-confirmed", "--idempotency-key", "saved-upload", "--output", output})
 			text := out.String() + stderr.String()
-			if exit != 7 || batchKey == "" || batchKey == "saved-upload" || strings.Contains(text, testLicenseValue) || strings.Contains(text, "--input") || strings.Contains(text, "--idempotency-key "+batchKey) ||
-				!strings.Contains(text, "flint license-key-pools add-keys lkp_fixture") || !strings.Contains(text, file) || strings.Count(text, "--idempotency-key saved-upload") != 1 || !strings.Contains(text, "--seller-authorization-confirmed") {
-				t.Fatalf("exit=%d %s", exit, text)
-			}
-			if output == "human" && !strings.Contains(text, "Batch key sent: "+batchKey) {
-				t.Fatal(text)
-			}
+			command := text
 			if output == "json" {
 				var result any
 				if json.Unmarshal(out.Bytes(), &result) != nil || lookupPathValue(result, "error.unanswered") != true || lookupPathValue(result, "error.details.idempotency_key") != batchKey || lookupPathValue(result, "error.details.upload.idempotency_key") != "saved-upload" {
 					t.Fatal(text)
 				}
+				command, _ = lookupPathValue(result, "error.details.retry_command").(string)
+			} else if !strings.Contains(text, "Batch key sent: "+batchKey) {
+				t.Fatal(text)
+			}
+			if exit != 7 || batchKey == "" || batchKey == "saved-upload" || strings.Contains(text, testLicenseValue) || strings.Contains(text, "--input") || strings.Contains(text, "--idempotency-key "+batchKey) ||
+				!strings.Contains(command, "flint license-key-pools add-keys lkp_fixture") || !strings.Contains(command, file) || strings.Count(text, "--idempotency-key saved-upload") != 1 || !strings.Contains(command, "--seller-authorization-confirmed") {
+				t.Fatalf("exit=%d %s", exit, text)
 			}
 		}
 	}

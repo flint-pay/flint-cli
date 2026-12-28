@@ -43,24 +43,36 @@ for action in ('ctrl-c', 'sigint', 'sigterm', 'enter'):
             # ignored SIGINT. The CLI intentionally honors that disposition.
             signal.signal(signal.SIGINT, signal.SIG_DFL)
             os.execve(sys.argv[1], [sys.argv[1], 'auth', 'import'], env)
+        # Linux can queue writes to the master before processing them on
+        # the slave. Darwin processes input synchronously and needs the
+        # parent's slave descriptor closed to observe a hangup.
+        sync_input = sys.platform.startswith('linux') and action in ('sigint', 'sigterm')
+        if not sync_input:
+            os.close(slave)
+            slave = None
         try:
             output = b''
             # The CLI publishes the prompt after disabling echo. Wait for
             # that event instead of polling terminal state against a clock.
             while b'Flint API key:' not in output:
-                output += os.read(master, 4096)
+                chunk = os.read(master, 4096)
+                assert chunk, action + ' exited before the password prompt'
+                output += chunk
             assert not termios.tcgetattr(master)[3] & termios.ECHO, 'prompt appeared before echo was off'
             if action in ('ctrl-c', 'enter'):
                 os.write(master, b'synthetic-password' + (b'\x03' if action == 'ctrl-c' else b'\r'))
             else:
-                # Hold the reader still until the slave has processed the
-                # password with echo disabled. A signal can otherwise overtake
-                # the master's queued input and restore echo too early.
-                os.kill(pid, signal.SIGSTOP)
-                os.waitpid(pid, os.WUNTRACED)
+                if sync_input:
+                    # Stop the reader so it cannot consume the password
+                    # before the parent observes it in the input queue.
+                    os.kill(pid, signal.SIGSTOP)
+                    os.waitpid(pid, os.WUNTRACED)
                 os.write(master, b'synthetic-password')
-                assert select.select([slave], [], [], 3)[0], 'password did not reach the prompt'
-                os.kill(pid, signal.SIGCONT)
+                if sync_input:
+                    assert select.select([slave], [], [], 3)[0], 'password did not reach the prompt'
+                    os.close(slave)
+                    slave = None
+                    os.kill(pid, signal.SIGCONT)
                 os.kill(pid, signal.SIGINT if action == 'sigint' else signal.SIGTERM)
             deadline = time.monotonic() + 3
             while time.monotonic() < deadline:
@@ -88,7 +100,8 @@ for action in ('ctrl-c', 'sigint', 'sigterm', 'enter'):
             if pid:
                 os.kill(pid, signal.SIGKILL)
                 os.waitpid(pid, 0)
-            os.close(slave)
+            if slave is not None:
+                os.close(slave)
             os.close(master)
 `, bin)
 	if output, err := command.CombinedOutput(); err != nil {
