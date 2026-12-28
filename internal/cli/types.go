@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"time"
+
+	"github.com/itchyny/gojq"
 )
 
 const (
@@ -128,6 +130,7 @@ type Options struct {
 	DryRun          string
 	IdempotencyKey  string
 	JQ              string
+	jqCode          *gojq.Code
 	Select          []string
 	Field           string
 	Expand          []string

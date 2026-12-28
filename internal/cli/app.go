@@ -194,7 +194,7 @@ func (a *App) Run(argv []string) int {
 			return a.fail(e, opts)
 		}
 	}
-	value, runErr := a.executeAPI(ctx, effective, opts, resolved, authContext, key, baseURL)
+	value, runErr := a.executeAPI(ctx, effective, &opts, resolved, authContext, key, baseURL)
 	if runErr != nil {
 		if runErr.ExitCode == ExitWait && value != nil && opts.Output == "human" {
 			if e := a.writeResult(value, cmd, opts); e != nil {
@@ -221,8 +221,8 @@ func (a *App) Run(argv []string) int {
 		signal.Notify(brokenPipe, syscall.SIGPIPE)
 		defer signal.Stop(brokenPipe)
 	}
-	history := value
 	if applied {
+		history := value
 		if opts.Reveal || a.mcpGate != nil {
 			history = maskedHistory(effective.OperationID, value)
 		}
@@ -233,11 +233,11 @@ func (a *App) Run(argv []string) int {
 	if opts.secrets != nil && opts.secrets.writeErr != nil {
 		err := opts.secrets.writeErr
 		e := configError("SECRETS_FILE_WRITE_FAILED", "Flint could not save the requested secrets file. "+terminalSafe(err.Error()), err)
-		return a.fail(appliedOutputError(e, effective, history, opts), opts)
+		return a.fail(appliedOutputError(e, effective, value, opts), opts)
 	}
 	if e := output.writeResult(value, cmd, opts); e != nil {
 		if applied && a.mcpGate == nil {
-			return a.fail(appliedOutputError(e, effective, history, opts), opts)
+			return a.fail(appliedOutputError(e, effective, value, opts), opts)
 		}
 		e.requestSent = applied
 		return a.fail(withIdempotencyRetryContext(e, opts.IdempotencyKey), opts)

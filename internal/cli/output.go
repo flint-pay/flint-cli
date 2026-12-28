@@ -183,6 +183,23 @@ func normalizeOutput(value any) (any, *CLIError) {
 	return value, nil
 }
 
+// Check syntax and function names before a command can send a request.
+// Embedded callers can also prepare a transform directly at output time.
+func (o *Options) prepareJQ() *CLIError {
+	if o.JQ == "" || o.jqCode != nil {
+		return nil
+	}
+	query, err := gojq.Parse(o.JQ)
+	if err != nil {
+		return usageError("INVALID_JQ", err.Error(), "jq")
+	}
+	o.jqCode, err = gojq.Compile(query)
+	if err != nil {
+		return usageError("JQ_EVALUATION_FAILED", err.Error(), "jq")
+	}
+	return nil
+}
+
 func applyOutputTransforms(ctx context.Context, value any, opts Options) (any, *CLIError) {
 	if len(opts.Select) > 0 || opts.Field != "" || opts.JQ != "" {
 		// Commands may build envelopes with typed Go values. Normalize through
@@ -217,11 +234,10 @@ func applyOutputTransforms(ctx context.Context, value any, opts Options) (any, *
 		}
 	}
 	if opts.JQ != "" {
-		query, err := gojq.Parse(opts.JQ)
-		if err != nil {
-			return nil, usageError("INVALID_JQ", err.Error(), "jq")
+		if e := opts.prepareJQ(); e != nil {
+			return nil, e
 		}
-		iter := query.RunWithContext(ctx, value)
+		iter := opts.jqCode.RunWithContext(ctx, value)
 		var values []any
 		outputBytes := 2 // JSON array delimiters.
 		for {
@@ -296,6 +312,10 @@ func applyCommandOutputTransforms(ctx context.Context, value any, cmd *Command, 
 // A presentation failure cannot change the outcome of a completed write.
 // Keep the original error code and key, but never attach retry instructions.
 func appliedOutputError(e *CLIError, cmd *Command, value any, opts Options) *CLIError {
+	var revealed *responseSecrets
+	if opts.Reveal {
+		value, revealed = maskResponse(cmd.OperationID, value, true)
+	}
 	message := "The request succeeded. Do not send it again. "
 	switch e.Code {
 	case "REVEAL_REQUIRED":
@@ -304,6 +324,14 @@ func appliedOutputError(e *CLIError, cmd *Command, value any, opts Options) *CLI
 	case "JQ_EVALUATION_FAILED", "INVALID_JQ":
 		// A jq error can contain arbitrary text from the response.
 		message += "Flint could not apply --jq to the response."
+		if revealed != nil && opts.IdempotencyKey != "" && !unknownRawOperation(cmd) && (opts.secrets == nil || !opts.secrets.saved) {
+			for path := range revealed.fields {
+				if revealed.classes[path] == "save" {
+					message += " The idempotency key shown here can recover the one-time secret. Use the same credential, request body, and key without --jq."
+					break
+				}
+			}
+		}
 	default:
 		message += e.Message
 	}

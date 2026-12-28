@@ -505,7 +505,7 @@ func validateOptions(cmd *Command, o *Options, help bool) *CLIError {
 	if !variadic && len(o.Positionals) > maxPositional {
 		return usageError("UNEXPECTED_ARGUMENT", "Unexpected argument: "+o.Positionals[maxPositional]+".", o.Positionals[maxPositional])
 	}
-	return nil
+	return o.prepareJQ()
 }
 
 func usageError(code, message, param string) *CLIError {

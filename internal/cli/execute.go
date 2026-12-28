@@ -22,7 +22,8 @@ type outputHandled struct{}
 type paginationResultCheckKey struct{}
 type paginationResultCheck func(any, int) *CLIError
 
-func (a *App) executeAPI(ctx context.Context, cmd *Command, opts Options, resolved ResolvedConfig, authContext AuthContext, key, baseURL string) (any, *CLIError) {
+func (a *App) executeAPI(ctx context.Context, cmd *Command, runOpts *Options, resolved ResolvedConfig, authContext AuthContext, key, baseURL string) (any, *CLIError) {
+	opts := *runOpts
 	if listenForwarding(cmd, opts) && (opts.Live || normalizeEnvironment(authContext.Environment) == "live") {
 		return nil, listenTestModeRequired()
 	}
@@ -132,6 +133,9 @@ func (a *App) executeAPI(ctx context.Context, cmd *Command, opts Options, resolv
 	if e != nil {
 		return nil, e
 	}
+	// Output recovery must use the key of the successful attempt, including
+	// when a version conflict required a new request body and key.
+	runOpts.IdempotencyKey = req.IdempotencyKey
 	resp.Value = a.terminalResponse(cmd, opts, resp.Value)
 	if opts.Open && opts.Output == "human" && !opts.NoInput && a.IsTTY() {
 		if target, ok := firstStringAt(resp.Value, "data.url", "data.checkout_session.url", "data.checkout_session.checkout_url"); ok {

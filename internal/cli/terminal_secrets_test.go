@@ -588,7 +588,7 @@ func TestTerminalSecretRawWriteOutputFailure(t *testing.T) {
 			})
 			selector := "widget_iid"
 			if flag == "--jq" {
-				selector = "["
+				selector = `error("fixture")`
 			}
 			args := []string{"api", "POST", "/v1/future", "--confirm", flag, selector}
 			if exit := app.Run(args); exit != ExitAuth || calls != 1 || out.Len() != 0 ||
@@ -662,5 +662,85 @@ func TestTerminalSecretPreflightReusesInput(t *testing.T) {
 		if method == "hmac" && (exit != ExitAuth || sent != 0) || method == "jwt" && (exit != 0 || sent != 1) {
 			t.Fatalf("%s: %d %d %s %s", method, exit, sent, out, stderr)
 		}
+	}
+}
+
+func TestTerminalJQPreflight(t *testing.T) {
+	app, out, _ := testApp(t, "http://127.0.0.1:1")
+	app.HTTPClient = &http.Client{Transport: listenRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		t.Fatalf("invalid jq sent %s", r.URL.Path)
+		return nil, nil
+	})}
+	for _, args := range [][]string{
+		{"subscriptions", "cancel", "sub_9", "--confirm", "--jq", "["},
+		{"api", "POST", "/v1/future", "--confirm", "--jq", "["},
+		keyArgs("--reveal", "--jq", "missing_function"),
+	} {
+		exit, body := runJSON(t, app, out, args...)
+		if exit != ExitUsage || lookupPathValue(body, "error.param") != "jq" || lookupPathValue(body, "error.details.idempotency_key") != nil || strings.Contains(out.String(), "request succeeded") {
+			t.Errorf("invalid jq: %d %s", exit, out)
+		}
+	}
+}
+
+func TestTerminalAppliedWriteResourceID(t *testing.T) {
+	for _, tc := range []struct {
+		args  []string
+		reply string
+		want  any
+	}{
+		{[]string{"subscriptions", "cancel", "sub_9"}, `{"data":{"subscription_id":"sub_9","checkout_session_id":"cs_related","customer_id":"cus_related"}}`, "sub_9"},
+		{[]string{"api", "POST", "/v1/subscriptions/sub_9/cancel"}, `{"data":{"subscription_id":"sub_9","checkout_session_id":"cs_related"}}`, "sub_9"},
+		{[]string{"subscriptions", "cancel", "sub_9"}, `{"data":{"checkout_session_id":"cs_related"}}`, nil},
+		{[]string{"api", "POST", "/v1/future"}, `{"data":{"checkout_session_id":"cs_related","widget_id":"widget_example"}}`, nil},
+	} {
+		app, out, _ := secretTestApp(t, func(*http.Request) *http.Response {
+			return outcomeResponse(200, "req_fixture", tc.reply)
+		})
+		exit, body := runJSON(t, app, out, append(tc.args, "--confirm", "--jq", `error("fixture")`)...)
+		if exit != ExitAuth || lookupPathValue(body, "error.details.resource_id") != tc.want ||
+			strings.Contains(out.String(), "cs_related") || strings.Contains(out.String(), "Resource ID:") != (tc.want != nil) {
+			t.Errorf("%v: %d %s", tc.args, exit, out)
+		}
+	}
+}
+
+func TestTerminalRevealedKeyJQRecovery(t *testing.T) {
+	for _, format := range []string{"human", "json"} {
+		t.Run(format, func(t *testing.T) {
+			app, out, stderr := secretTestApp(t, func(r *http.Request) *http.Response {
+				if r.Header.Get("Idempotency-Key") != "same-action" {
+					t.Fatal("missing recovery key")
+				}
+				return outcomeResponse(200, "req_key", keyReply)
+			})
+			exit := app.Run(keyArgs("--reveal", "--jq", "error(.data.secret_key)", "--output", format))
+			text := out.String() + stderr.String()
+			if exit != ExitAuth || strings.Contains(text, issuedKey) || !strings.Contains(text, "same-action") ||
+				!strings.Contains(text, "idempotency key") || !strings.Contains(text, "recover the one-time secret") ||
+				!strings.Contains(text, "without --jq") || !strings.Contains(text, "request succeeded") {
+				t.Fatalf("recovery: %d %s", exit, text)
+			}
+		})
+	}
+}
+
+func TestTerminalJQRecoveryAfterVersionConflict(t *testing.T) {
+	var keys []string
+	app, out, _ := secretTestApp(t, func(r *http.Request) *http.Response {
+		if r.Method == "GET" {
+			return outcomeResponse(200, "req_read", fmt.Sprintf(`{"data":{"version":%d,"signing_methods":["jwt"]}}`, len(keys)+1))
+		}
+		keys = append(keys, r.Header.Get("Idempotency-Key"))
+		if len(keys) == 1 {
+			return outcomeResponse(409, "req_conflict", `{"error":{"code":"VERSION_CONFLICT","message":"Changed"}}`)
+		}
+		return outcomeResponse(200, "req_updated", `{"data":{"webhook_endpoint_id":"whep_example","secret":"private-fixture"}}`)
+	})
+	exit, body := runJSON(t, app, out, "webhook-endpoints", "update", "whep_example", "--add-signing-methods", "hmac", "--idempotency-key", "first-attempt", "--reveal", "--jq", "error(.data.secret)")
+	if exit != ExitAuth || len(keys) != 2 || keys[0] == keys[1] || keys[1] == "" ||
+		lookupPathValue(body, "error.details.idempotency_key") != keys[1] || strings.Contains(out.String(), "private-fixture") ||
+		!strings.Contains(out.String(), "recover the one-time secret") {
+		t.Fatalf("wrong recovery key: %d %v %s", exit, keys, out)
 	}
 }

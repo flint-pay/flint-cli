@@ -507,7 +507,9 @@ Keep stderr private. If Flint can't save a one-time secret after a write, it pri
 
 If you press Ctrl-C while waiting for a one-time secret, Flint keeps waiting and prints recovery instructions, including the idempotency key when available. Press Ctrl-C again to stop waiting.
 
-Flint rejects `--field` for a known hidden field before sending the request unless you add `--reveal`. If Flint first recognizes a secret in the response, it exits with an error instead of printing the marker as the selected value. If `--jq`, `--field`, `--select`, or a broken pipe prevents output after a successful write, Flint exits with code 3. It reports the resource ID and saved file path when available. Don't repeat the write.
+Flint rejects `--field` for a known hidden field before sending the request unless you add `--reveal`. If Flint first recognizes a secret in the response, it exits with an error instead of printing the marker as the selected value. Flint checks `--jq` syntax before sending a request.
+
+If output fails after a successful write, Flint exits with code 3 and reports the resource ID and saved file path when available. Don't repeat the write. If a jq error hides a one-time secret you requested with `--reveal`, follow the recovery instructions in the error. Use the idempotency key Flint prints to retrieve the response without `--jq`.
 
 `flint auth token` and `flint license-keys reveal` print the requested credential. `flint webhook-endpoints sign-delivery` prints the signed body and headers. Invoice PDFs contain the shareable invoice link. You can still use `--save-to invoice.pdf` or pipe the bytes with `--save-to -` without adding `--reveal`.
 

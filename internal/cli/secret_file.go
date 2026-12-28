@@ -206,16 +206,36 @@ type secretRecord struct {
 
 func secretResourceID(cmd *Command, value any) string {
 	data := resourceRoot(value)
-	if id, ok := firstStringAt(data, "gift_card.gift_card_id", "sandbox.sandbox_id", "partner_app_id", "webhook_endpoint_id", "delivery_rate_callback_id", "tax_calculation_callback_id", "refund_id", "api_key_id", "demo_session_id", "customer_session_id", "checkout_session_id", "license_key_id", "file_id", "id"); ok {
-		return id
-	}
-	if id := primaryHistoryID(value, historyPrefixForCommand(cmd.CanonicalName)); id != "" {
+	if !unknownRawOperation(cmd) {
+		// Prefer the resource declared by this operation. A related ID is
+		// never a substitute when the expected field is missing.
+		var field string
+		switch cmd.OperationID {
+		case "createGiftCard", "rotateGiftCardCode":
+			field = "gift_card.gift_card_id"
+		case "createSandbox":
+			field = "sandbox.sandbox_id"
+		case "rotateTaxCalculationCallbackSecret":
+			field = "tax_calculation_callback_id"
+		default:
+			// Raw commands carry the matched operation but no output schema.
+			schema := *cmd
+			if schema.OutputSchema == "" {
+				op, _ := openAPIOperationByID(cmd.OperationID)
+				schema.OutputSchema = responseSchemaName(op.Responses)
+			}
+			field = mcpOwnIDField(&schema)
+		}
+		if field == "" {
+			return ""
+		}
+		id, _ := firstStringAt(data, field)
 		return id
 	}
 	// A newer raw route can have a resource ID the catalog doesn't know.
 	var id string
 	for name, field := range mcpObject(data) {
-		if text, ok := field.(string); ok && text != "" && isPublicResourceID(name) {
+		if text, ok := field.(string); ok && text != "" && (name == "id" || isPublicResourceID(name)) {
 			if id != "" {
 				return "" // Ambiguous related IDs.
 			}
