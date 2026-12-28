@@ -164,10 +164,6 @@ func (a *App) Run(argv []string) int {
 		// requires the same explicit acknowledgement as before.
 		affinity = EnvironmentAffinityAccount
 	}
-	if cmd.CanonicalName == "auth.status" && authContext.AuthType == "session" && resolved.Environment == environmentUnverified {
-		// Partner status only reports the locally configured target.
-		affinity = EnvironmentAffinityNeutral
-	}
 	if !(opts.DryRun == "client" && authContext.AuthType == "none") {
 		if e := validateResolvedCredentialIntent(authContext, opts, resolved, affinity); (effective.AuthRequired || optionalAuth(effective) && key != "" || effective.OperationID == "authorizePartnerInstall") && e != nil {
 			return a.fail(e, opts)

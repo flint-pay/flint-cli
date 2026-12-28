@@ -153,7 +153,7 @@ func TestReportingTimezoneMissingProfileTimezone(t *testing.T) {
 	defer server.Close()
 	app, _, _ := testApp(t, server.URL)
 	loc, note := app.reportingTimezone(context.Background(), defaultOptions(), ResolvedConfig{}, "example", server.URL)
-	if loc != time.UTC || !strings.Contains(note, "account has no timezone") || strings.Contains(note, "scope") {
+	if loc != time.UTC || !strings.Contains(note, "account has no timezone") || !strings.Contains(note, "flint merchant update --timezone IANA_ZONE --live") || strings.Contains(note, "scope") {
 		t.Fatalf("%v %s", loc, note)
 	}
 }

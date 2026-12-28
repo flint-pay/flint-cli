@@ -72,8 +72,8 @@ func newRegistryFromSnapshot(includeAPI bool) *Registry {
 		case "organizations", "api-keys", "sandboxes":
 			c.EnvironmentAffinity = EnvironmentAffinityAccount
 		}
-		if c.OperationID == "getAuthContext" {
-			c.EnvironmentAffinity = EnvironmentAffinityAccount
+		if c.CanonicalName == "auth.status" {
+			c.EnvironmentAffinity = EnvironmentAffinityNeutral
 		}
 
 		if operation, ok := registryOperation(c); ok && operation.FlintRouteClass != "" {

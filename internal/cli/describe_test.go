@@ -153,6 +153,11 @@ func TestDescribeCompositeAndRawInputs(t *testing.T) {
 		}
 		return value.Data
 	}
+	for _, name := range []string{"init", "auth.token", "auth.import"} {
+		if d := describe(name); !strings.Contains(d.LiveRule, "--live") || !slices.Contains(d.KeyFlags, "--live") {
+			t.Errorf("%s missing live guidance: %s", name, d.text())
+		}
+	}
 	if history := describe("history"); !strings.Contains(history.ConfirmWhen, "--clear requires --confirm") {
 		t.Fatal(history.text())
 	}

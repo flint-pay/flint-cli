@@ -347,9 +347,9 @@ func TestFederationGuardsAnd401(t *testing.T) {
 		args []string
 		code int
 	}{
-		{[]string{"auth", "status"}, ExitAuth},
-		{[]string{"auth", "status", "--live"}, 0},
-		{[]string{"auth", "status", "--live", "--merchant", "mer_wrong"}, ExitAuth},
+		{[]string{"auth", "status"}, ExitOK},
+		{[]string{"auth", "status", "--live"}, ExitOK},
+		{[]string{"auth", "status", "--merchant", "mer_wrong"}, ExitAuth},
 	} {
 		if code := app.Run(append(test.args, "--output", "json")); code != test.code {
 			t.Fatalf("%v: %d", test.args, code)

@@ -312,6 +312,8 @@ func (d *commandDescription) applyExecutionExceptions(cmd *Command) {
 	case "auth.logout":
 		d.ConfirmWhen = "Before revoking the session and deleting the active profile."
 		d.Irreversible = true
+	case "init", "auth.token", "auth.import":
+		d.LiveRule = "Pass --live when using a live credential."
 	case "auth.login", "auth.reauth":
 		d.LiveRule = "Pass --live to request live access."
 	case "context.switch":

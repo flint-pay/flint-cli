@@ -776,19 +776,22 @@ func (a *App) localInit(cmd *Command, opts Options) int {
 		return a.fail(configError("CONFIG_WRITE_FAILED", writeErr.Error(), writeErr), opts)
 	}
 	checks := []map[string]any{{"name": "authentication", "status": "pass", "message": "API accepted the credential."}, {"name": "project_config", "status": "pass", "path": target, "written": written}}
-	exit := ExitOK
+	liveFlag := ""
+	if opts.Live {
+		liveFlag = " --live"
+	}
 	value := map[string]any{"data": map[string]any{
 		"checks": checks,
 		"next_steps": []map[string]string{
-			{"workflow": "commerce_order", "command": "flint orders create --input order.json"},
-			{"workflow": "hosted_checkout", "command": "flint checkout-sessions create --quick-pay-name T-shirt --amount 2500 --currency USD --open"},
-			{"workflow": "standalone_payment", "command": "flint payment-intents create --amount 2500 --currency USD --payment-option card"},
+			{"workflow": "commerce_order", "command": "flint orders create --input order.json" + liveFlag},
+			{"workflow": "hosted_checkout", "command": "flint checkout-sessions create --quick-pay-name T-shirt --amount 2500 --currency USD --open" + liveFlag},
+			{"workflow": "standalone_payment", "command": `flint payment-intents create --amount 2500 --currency USD --payment-options card --idempotency-key "$IDEMPOTENCY_KEY"` + liveFlag},
 		},
 	}}
 	if outputErr := a.writeResult(value, cmd, opts); outputErr != nil {
 		return a.fail(outputErr, opts)
 	}
-	return exit
+	return ExitOK
 }
 
 func (a *App) localDoctor(cmd *Command, opts Options) int {

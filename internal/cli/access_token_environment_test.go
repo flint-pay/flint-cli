@@ -125,6 +125,36 @@ func TestLivePreviewChecksAccessBeforePaymentLookup(t *testing.T) {
 	}
 }
 
+func TestLiveInitNextSteps(t *testing.T) {
+	app, out, _ := testApp(t, "http://127.0.0.1:1")
+	t.Setenv("FLINT_API_KEY", "flint_live_fixture")
+	app.HTTPClient = &http.Client{Transport: listenRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/v1/auth-context" {
+			t.Fatalf("unexpected request: %s", r.URL.Path)
+		}
+		return outcomeResponse(200, "req_auth", authContextJSON("live")), nil
+	})}
+	exit, body := runJSON(t, app, out, "init", "--live")
+	steps, _ := lookupPathValue(body, "data.next_steps").([]any)
+	if exit != ExitOK || len(steps) != 3 {
+		t.Fatalf("exit=%d %s", exit, out)
+	}
+	inputs := strings.NewReplacer(
+		"order.json", `{"line_items":[{"type":"custom","name":"T-shirt","quantity":1,"unit_price_money":{"amount":2500,"currency":"USD"},"fulfillment":{"requirement":"none"}}]}`,
+		`"$IDEMPOTENCY_KEY"`, "saved-payment-key",
+	)
+	for _, step := range steps {
+		command, _ := lookupPathValue(step, "command").(string)
+		if !strings.HasSuffix(command, " --live") {
+			t.Fatalf("missing --live in %q", command)
+		}
+		args := strings.Fields(inputs.Replace(command))[1:]
+		if exit, _ := runJSON(t, app, out, append(args, "--dry-run=client")...); exit != ExitOK {
+			t.Fatalf("%s: exit=%d %s", command, exit, out)
+		}
+	}
+}
+
 func TestLiveCredentialAllowsDiagnosticsAndOfflineCommands(t *testing.T) {
 	app, out, _ := testApp(t, "http://127.0.0.1:1")
 	t.Setenv("FLINT_API_KEY", "flint_live_fixture")

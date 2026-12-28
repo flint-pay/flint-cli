@@ -198,13 +198,15 @@ func TestContextSwitchLiveRequiresExplicitChoice(t *testing.T) {
 	if exit := app.Run([]string{"context", "switch", "ctx_live", "--live", "--output", "json"}); exit != ExitOK {
 		t.Fatalf("switch: %d %s", exit, out)
 	}
-	out.Reset()
-	if exit := app.Run([]string{"auth", "status", "--output", "json"}); exit != ExitAuth || !strings.Contains(out.String(), "LIVE_ACKNOWLEDGEMENT_REQUIRED") {
-		t.Fatalf("saved context supplied acknowledgement: %d %s", exit, out)
+	for _, args := range [][]string{{"auth", "status"}, {"whoami"}} {
+		stderr.Reset()
+		exit, body := runJSON(t, app, out, args...)
+		if exit != ExitOK || lookupPathValue(body, "data.context_id") != "ctx_live" || !strings.Contains(stderr.String(), "LIVE context:") {
+			t.Fatalf("%v: %d %s %s", args, exit, out, stderr)
+		}
 	}
-	out.Reset()
-	if exit := app.Run([]string{"auth", "status", "--live", "--output", "json"}); exit != ExitOK || !strings.Contains(stderr.String(), "LIVE context:") {
-		t.Fatalf("live status: %d %s %s", exit, out, stderr)
+	if exit, body := runJSON(t, app, out, "init"); exit != ExitAuth || lookupPathValue(body, "error.code") != "LIVE_ACKNOWLEDGEMENT_REQUIRED" {
+		t.Fatalf("saved context supplied acknowledgement: %d %s", exit, out)
 	}
 	// Existing destructive confirmations still apply to a selected live context.
 	auth := contextTestAuth("ctx_live")

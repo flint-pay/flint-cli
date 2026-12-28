@@ -1010,8 +1010,8 @@ func TestInitPrintsGoldenPathsInCanonicalOrder(t *testing.T) {
 	if commerce < 0 || hosted <= commerce || standalone <= hosted {
 		t.Fatalf("golden paths are out of order: %s", stdout)
 	}
-	if !strings.Contains(stdout.String(), `flint payment-intents create --amount 2500 --currency USD --payment-option card`) {
-		t.Fatalf("standalone golden path is not runnable: %s", stdout)
+	if strings.Contains(stdout.String(), "--live") {
+		t.Fatalf("sandbox next steps include --live: %s", stdout)
 	}
 }
 
