@@ -272,3 +272,20 @@ func TestPartnerMCPRecoveryKeepsMerchant(t *testing.T) {
 		}
 	}
 }
+
+func TestPartnerMCPDryRunKeepsAmountLookup(t *testing.T) {
+	app, _, _ := partnerTestApp(t, "http://127.0.0.1:1")
+	app.HTTPClient = &http.Client{Transport: listenRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method != "GET" || r.URL.Path != "/v1/orders/ord_effect" || r.Header.Get("Flint-Merchant-Id") != "mer_target" {
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		return outcomeResponse(200, "req_order", `{"data":`+effectOrder+`}`), nil
+	})}
+	result := mcpCall(t, app, defaultOptions(), "flint_write", map[string]any{
+		"operation": "refunds.create", "merchant": "mer_target", "dry_run": true, "idempotency_key": "refund-preview",
+		"arguments": map[string]any{"refund_type": "full", "order_id": "ord_effect"},
+	})
+	if result["isError"] == true || !strings.Contains(mcpResultText(result), "58.00 USD") {
+		t.Fatal(mcpResultText(result))
+	}
+}

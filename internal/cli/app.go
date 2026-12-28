@@ -164,7 +164,7 @@ func (a *App) Run(argv []string) int {
 		// requires the same explicit acknowledgement as before.
 		affinity = EnvironmentAffinityAccount
 	}
-	if cmd.CanonicalName == "auth.status" && authContext.AuthType == "session" {
+	if cmd.CanonicalName == "auth.status" && authContext.AuthType == "session" && resolved.Environment == environmentUnverified {
 		// Partner status only reports the locally configured target.
 		affinity = EnvironmentAffinityNeutral
 	}
@@ -217,6 +217,23 @@ func (a *App) Run(argv []string) int {
 }
 
 func (o Options) DryRunClient() bool { return o.DryRun == "client" || o.Preview }
+
+// A preview skips the write but may still read an order to resolve a
+// payment intent. Client dry runs always require an explicit mapping.
+func (o Options) requiresResourceAccess() bool {
+	if o.DryRun == "client" {
+		return false
+	}
+	if !o.Preview {
+		return true
+	}
+	for _, value := range o.Raw["payment-source-token"] {
+		if !strings.Contains(value, "=") {
+			return true
+		}
+	}
+	return false
+}
 
 func applyEnvironmentOptions(o *Options) {
 	if len(o.Raw["credential-store"]) == 0 {
@@ -271,7 +288,7 @@ func validateCredentialIntent(authContext AuthContext, opts Options, merchantGua
 
 func validateCredentialIntentForCommand(authContext AuthContext, opts Options, merchantGuard, sandboxGuard string, affinity EnvironmentAffinity) *CLIError {
 	env := normalizeEnvironment(authContext.Environment)
-	needsAck := !opts.Live && !opts.DryRunClient() && affinity != EnvironmentAffinityNeutral
+	needsAck := !opts.Live && opts.requiresResourceAccess() && affinity != EnvironmentAffinityNeutral
 	if env == environmentUnverified && authContext.AuthType == "session" {
 		if needsAck {
 			return configError("LIVE_ACKNOWLEDGEMENT_REQUIRED", "Flint can't tell whether this token accesses live data. Add --live to acknowledge that it may, even if you expect a sandbox.", nil)

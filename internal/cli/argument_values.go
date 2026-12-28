@@ -233,5 +233,4 @@ func printArgumentHelp(w io.Writer, cmd *Command, arg Arg) {
 			fmt.Fprintln(w, "    Repeat this flag for multiple values.")
 		}
 	}
-
 }

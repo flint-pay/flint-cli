@@ -192,7 +192,7 @@ func (a *App) authenticateCommand(ctx context.Context, command *Command, opts Op
 		if keyless {
 			token = ""
 		}
-		if command.CanonicalName == "auth.status" || (strings.HasPrefix(token, "fwat_") || listenForwarding(command, opts)) && !opts.DryRunClient() {
+		if command.CanonicalName == "auth.status" || (strings.HasPrefix(token, "fwat_") || listenForwarding(command, opts)) && opts.requiresResourceAccess() {
 			authCtx, cancel := context.WithTimeout(ctx, opts.Timeout)
 			defer cancel()
 			actual, authErr := a.fetchAuthContextResponse(authCtx, baseURL, token, opts.Debug)
@@ -208,7 +208,7 @@ func (a *App) authenticateCommand(ctx context.Context, command *Command, opts Op
 		// A login token may be live even on GET. Other session tokens
 		// have no local mode. Never infer one from the acknowledgement.
 		verifyEnvironment := strings.HasPrefix(token, "fcat_") || command.Mutation || command.Method == http.MethodPost
-		if token != "" && !checkoutSession && verifyEnvironment && !opts.DryRunClient() && (merchantBearerRoute(command) || unknownRawOperation(command)) && oauthAuthorizationEnvironment(command, opts) == "" {
+		if token != "" && !checkoutSession && verifyEnvironment && opts.requiresResourceAccess() && (merchantBearerRoute(command) || unknownRawOperation(command)) && oauthAuthorizationEnvironment(command, opts) == "" {
 			authCtx, cancel := context.WithTimeout(ctx, opts.Timeout)
 			actual, introspectErr := a.fetchAuthContextResponse(authCtx, baseURL, token, opts.Debug)
 			cancel()
@@ -273,7 +273,7 @@ func (a *App) authenticateCommand(ctx context.Context, command *Command, opts Op
 		return "", "", envelope, e
 	}
 	if key == workloadCredential {
-		if opts.DryRunClient() {
+		if !opts.requiresResourceAccess() {
 			baseURL, err := a.baseURLForCredential("flint_test_")
 			if err != nil {
 				return "", "", envelope, configError("INVALID_BASE_URL", err.Error(), nil)

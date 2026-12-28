@@ -109,3 +109,48 @@ func TestLiveAcknowledgementBeforeResourceRequests(t *testing.T) {
 		})
 	}
 }
+
+func TestLivePreviewChecksAccessBeforePaymentLookup(t *testing.T) {
+	app, out, _ := testApp(t, "http://127.0.0.1:1")
+	t.Setenv("FLINT_API_KEY", "flint_live_fixture")
+	app.HTTPClient = &http.Client{Transport: listenRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/v1/auth-context" {
+			t.Errorf("preview sent %s before live acknowledgement", r.URL.Path)
+		}
+		return outcomeResponse(200, "req_auth", authContextJSON("live")), nil
+	})}
+	exit, body := runJSON(t, app, out, "orders", "pay", "ord_fixture", "--payment-source-token", "pm_fixture", "--idempotency-key", "saved-action", "--preview")
+	if exit != ExitAuth || lookupPathValue(body, "error.code") != "LIVE_ACKNOWLEDGEMENT_REQUIRED" {
+		t.Fatalf("exit=%d %s", exit, out)
+	}
+}
+
+func TestLiveCredentialAllowsDiagnosticsAndOfflineCommands(t *testing.T) {
+	app, out, _ := testApp(t, "http://127.0.0.1:1")
+	t.Setenv("FLINT_API_KEY", "flint_live_fixture")
+	app.HTTPClient = &http.Client{Transport: listenRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Path {
+		case "/v1/openapi.json":
+			resp := outcomeResponse(200, "req_schema", "{}")
+			resp.Header.Set("Flint-Version", "2026-02-01")
+			return resp, nil
+		case "/v1/auth-context":
+			return outcomeResponse(200, "req_auth", authContextJSON("live")), nil
+		default:
+			t.Fatalf("unexpected request: %s", r.URL.Path)
+			return nil, nil
+		}
+	})}
+	if exit, _ := runJSON(t, app, out, "doctor"); exit != ExitOK {
+		t.Fatalf("exit=%d %s", exit, out)
+	}
+	app.HTTPClient = &http.Client{Transport: listenRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		t.Fatalf("offline command sent %s", r.URL.Path)
+		return nil, nil
+	})}
+	for _, args := range [][]string{{"version"}, {"customers", "create", "--email", "buyer@example.com", "--dry-run=client"}, {"history"}} {
+		if exit, _ := runJSON(t, app, out, args...); exit != ExitOK {
+			t.Fatalf("%v exit=%d %s", args, exit, out)
+		}
+	}
+}
