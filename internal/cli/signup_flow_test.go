@@ -75,7 +75,7 @@ func signupFlowSuccess(t *testing.T, w http.ResponseWriter, r *http.Request) {
 		}
 		fmt.Fprint(w, `{"data":{"onboarding_session_token":"synthetic-session"}}`)
 	case "/v1/onboarding/state":
-		fmt.Fprint(w, `{"data":{"can_issue_api_key":true,"default_sandbox_id":"test_new"}}`)
+		fmt.Fprint(w, `{"data":{"status":"complete","default_sandbox_id":"test_new"}}`)
 	case "/v1/api-keys":
 		if !signupKeyRequestValid(t, w, r) {
 			return

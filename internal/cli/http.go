@@ -638,21 +638,32 @@ func retryRequest(ctx context.Context, attempt int, retryAfter string) bool {
 	if attempt >= 3 || ctx.Err() != nil {
 		return false
 	}
-	delay := retryDelay(attempt, retryAfter)
-	if deadline, ok := ctx.Deadline(); ok && delay >= time.Until(deadline) {
+	remaining := time.Duration(math.MaxInt64)
+	if deadline, ok := ctx.Deadline(); ok {
+		remaining = time.Until(deadline)
+	}
+	delay := retryDelay(attempt, retryAfter, remaining, mathrand.Float64())
+	if delay >= remaining {
 		return false
 	}
 	return sleepContext(ctx, delay)
 }
 
-func retryDelay(attempt int, retryAfter string) time.Duration {
-	base := min(time.Duration(math.Pow(2, float64(attempt-1)))*500*time.Millisecond, 5*time.Second)
-	delay := base/2 + time.Duration(mathrand.Float64()*float64(base/2))
-	if d, ok := parseRetryAfter(retryAfter); ok {
-		delay = max(delay, d)
+func retryDelay(attempt int, retryAfter string, remaining time.Duration, random float64) time.Duration {
+	if wait, ok := parseRetryAfter(retryAfter); ok && wait > 0 {
+		if wait >= remaining {
+			return wait
+		}
+		// Spread retries after Flint's minimum. Leave at least half the time after
+		// that wait for the next attempt (random is in [0, 1)).
+		window := min(max(500*time.Millisecond, wait/4), 5*time.Second, (remaining-wait)/2)
+		return wait + time.Duration(random*float64(window))
 	}
-	return delay
+	// A zero or expired Retry-After adds nothing to the usual backoff.
+	base := min(time.Duration(math.Pow(2, float64(attempt-1)))*500*time.Millisecond, 5*time.Second)
+	return base/2 + time.Duration(random*float64(base/2))
 }
+
 func parseRetryAfter(value string) (time.Duration, bool) {
 	value = strings.TrimSpace(value)
 	if value == "" {

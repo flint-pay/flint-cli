@@ -223,48 +223,36 @@ func TestSignupTransportFailureReplaysBeforeCorrectCode(t *testing.T) {
 func TestSignupTwoPhasePersistsOnboardingInputs(t *testing.T) {
 	for _, override := range []bool{false, true} {
 		t.Run(fmt.Sprintf("override=%t", override), func(t *testing.T) {
-			var profileBody map[string]any
+			verifies := 0
 			app, out, stderr := signupFlowApp(t, func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case "/v1/onboarding/state":
-					fmt.Fprint(w, `{"data":{"can_issue_api_key":false,"next_step":{"code":"complete_profile","machine_completable":true,"submit_endpoint":"/v1/onboarding/profile","required_fields":["country","website_url","support_email","support_phone","support_url"]}}}`)
-				case "/v1/onboarding/profile":
-					if err := json.NewDecoder(r.Body).Decode(&profileBody); err != nil {
-						t.Fatal(err)
-					}
-					fmt.Fprint(w, `{"data":{"can_issue_api_key":true,"default_sandbox_id":"test_new"}}`)
-				default:
-					signupFlowSuccess(t, w, r)
+				if r.URL.Path == "/v1/onboarding/verify-email" {
+					verifies++
 				}
+				signupFlowSuccess(t, w, r)
 			})
-			args := append(append([]string{}, signupFlowStartArgs...), "--country", "ca", "--website-url", "https://example.test", "--support-email", "support@example.test", "--support-phone", "+15555550100", "--support-url", "https://example.test/support", "--requested-capability", "payments", "--requested-capability", "refunds", "--no-input", "--output", "json")
-			if exit := app.Run(args); exit != ExitOK || profileBody != nil {
+			args := append(append([]string{}, signupFlowStartArgs...), "--website-url", "https://example.test", "--support-email", "support@example.test", "--support-phone", "+15555550100", "--support-url", "https://example.test/support", "--no-input", "--output", "json")
+			if exit := app.Run(args); exit != ExitOK || verifies != 0 {
 				t.Fatalf("start exit=%d out=%s", exit, out)
 			}
 			pending := signupTestLoadPending(t, app)
-			if len(pending.Inputs) != 6 || len(pending.Inputs["requested-capability"]) != 2 {
+			want := map[string][]string{
+				"website-url": {"https://example.test"}, "support-email": {"support@example.test"},
+				"support-phone": {"+15555550100"}, "support-url": {"https://example.test/support"},
+			}
+			if !reflect.DeepEqual(pending.Inputs, want) {
 				t.Fatalf("inputs not persisted: %#v", pending.Inputs)
 			}
 			args = []string{"signup", "--verification-code", "123456", "--no-input", "--output", "json"}
-			country, website := "CA", "https://example.test"
-			capabilities := []any{"payments", "refunds"}
-			if override {
-				args = append(args, "--country", "us", "--website-url", "https://new.example.test", "--requested-capability", "transfers")
-				country, website, capabilities = "US", "https://new.example.test", []any{"transfers"}
-			}
 			resumed := *app
 			if override {
-				if exit := resumed.Run(args); exit != ExitUsage || !strings.Contains(out.String(), "SIGNUP_INPUT_MISMATCH") || profileBody != nil {
+				args = append(args, "--website-url", "https://new.example.test")
+				if exit := resumed.Run(args); exit != ExitUsage || !strings.Contains(out.String(), "SIGNUP_INPUT_MISMATCH") || verifies != 0 {
 					t.Fatalf("changed creation profile was accepted: out=%s stderr=%s", out, stderr)
 				}
 				return
 			}
 			if exit := resumed.Run(args); exit != ExitOK {
 				t.Fatalf("resume exit=%d out=%s stderr=%s", exit, out, stderr)
-			}
-			want := map[string]any{"country": country, "requested_capabilities": capabilities, "profile": map[string]any{"website_url": website, "support_email": "support@example.test", "support_phone": "+15555550100", "support_url": "https://example.test/support"}}
-			if !reflect.DeepEqual(profileBody, want) {
-				t.Fatalf("profile body=%#v want=%#v", profileBody, want)
 			}
 		})
 	}

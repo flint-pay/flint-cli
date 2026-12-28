@@ -1045,7 +1045,7 @@ func TestSignupIssuesScopedSandboxKeyAndStoresOnlyInCredentialStore(t *testing.T
 			if r.Header.Get("Authorization") != "Bearer devsess_123" {
 				t.Errorf("state authorization = %q", r.Header.Get("Authorization"))
 			}
-			fmt.Fprint(w, `{"data":{"can_issue_api_key":true,"default_sandbox_id":"test_123","next_step":{"code":"complete_verification_step"}}}`)
+			fmt.Fprint(w, `{"data":{"default_sandbox_id":"test_123","status":"needs_external_action","next_step":{"action_type":"create_merchant_account_session","owner":"integrator","merchant_account_session":{"components":["account_onboarding"]}}}}`)
 		case "/v1/api-keys":
 			if !signupKeyRequestValid(t, w, r) {
 				return

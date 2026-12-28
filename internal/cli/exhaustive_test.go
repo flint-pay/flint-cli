@@ -1243,16 +1243,12 @@ func testExhaustiveSignup(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch request.URL.Path {
 		case "/v1/onboarding/start":
+			if err := json.NewDecoder(request.Body).Decode(&profileBody); err != nil {
+				t.Errorf("decode signup body: %v", err)
+			}
 			fmt.Fprint(w, `{"data":{"verification_token":"devver_test"}}`)
 		case "/v1/onboarding/verify-email":
-			fmt.Fprint(w, `{"data":{"onboarding_session_token":"devsess_test"}}`)
-		case "/v1/onboarding/state":
-			fmt.Fprint(w, `{"data":{"can_issue_api_key":false,"next_step":{"code":"complete_profile","machine_completable":true,"submit_method":"POST","submit_endpoint":"/v1/onboarding/profile","required_fields":["country","website_url","support_email","support_phone","support_url"]}}}`)
-		case "/v1/onboarding/profile":
-			if err := json.NewDecoder(request.Body).Decode(&profileBody); err != nil {
-				t.Errorf("decode profile body: %v", err)
-			}
-			fmt.Fprint(w, `{"data":{"can_issue_api_key":true,"default_sandbox_id":"test_test"}}`)
+			fmt.Fprint(w, `{"data":{"onboarding_session_token":"devsess_test","default_sandbox_id":"test_test"}}`)
 		case "/v1/api-keys":
 			if !signupKeyRequestValid(t, w, request) {
 				return
@@ -1279,13 +1275,10 @@ func testExhaustiveSignup(t *testing.T) {
 		"--first-name", "Ada",
 		"--last-name", "Lovelace",
 		"--verification-code", "482193",
-		"--country", "us",
 		"--website-url", "https://example.com",
 		"--support-email", "support@example.com",
 		"--support-phone", "+12125550123",
 		"--support-url", "https://example.com/support",
-		"--requested-capability", "payments",
-		"--requested-capability", "webhooks",
 		"--no-input",
 		"--output", "json",
 	})
@@ -1299,14 +1292,11 @@ func testExhaustiveSignup(t *testing.T) {
 		t.Errorf("signup leaked the credential: %s", stdout)
 	}
 	wantProfile := map[string]any{
-		"country": "US",
-		"profile": map[string]any{
-			"website_url":   "https://example.com",
-			"support_email": "support@example.com",
-			"support_phone": "+12125550123",
-			"support_url":   "https://example.com/support",
-		},
-		"requested_capabilities": []any{"payments", "webhooks"},
+		"email": "dev@example.com", "first_name": "Ada", "last_name": "Lovelace",
+		"website_url":   "https://example.com",
+		"support_email": "support@example.com",
+		"support_phone": "+12125550123",
+		"support_url":   "https://example.com/support",
 	}
 	if !reflect.DeepEqual(profileBody, wantProfile) {
 		t.Errorf("signup profile body = %#v, want %#v", profileBody, wantProfile)

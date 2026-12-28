@@ -302,33 +302,51 @@ func TestResponseReadFailurePreservesRetryAfterBeyondDeadline(t *testing.T) {
 func TestRetryBackoffAndRetryAfter(t *testing.T) {
 	for attempt := 1; attempt <= 6; attempt++ {
 		base := min(500*time.Millisecond*time.Duration(1<<(attempt-1)), 5*time.Second)
-		for i := 0; i < 20; i++ {
-			delay := retryDelay(attempt, "")
-			if delay < base/2 || delay > base {
-				t.Fatalf("attempt=%d delay=%s base=%s", attempt, delay, base)
-			}
-			if delay := retryDelay(attempt, "0"); delay < base/2 || delay > base {
-				t.Fatalf("Retry-After 0 skipped backoff: %s", delay)
-			}
-			if delay := retryDelay(attempt, "10"); delay != 10*time.Second {
-				t.Fatalf("Retry-After ignored: %s", delay)
+		for _, header := range []string{"", "invalid", "0"} {
+			if got := retryDelay(attempt, header, time.Minute, 0.5); got != 3*base/4 {
+				t.Fatalf("attempt=%d header=%q delay=%s base=%s", attempt, header, got, base)
 			}
 		}
 	}
+	for _, test := range []struct {
+		header       string
+		wait, window time.Duration
+	}{
+		{"1", time.Second, 500 * time.Millisecond},
+		{"10", 10 * time.Second, 2500 * time.Millisecond},
+		{"30", 30 * time.Second, 5 * time.Second},
+	} {
+		for _, random := range []float64{0, 0.5, 0.999} {
+			want := test.wait + time.Duration(random*float64(test.window))
+			if got := retryDelay(1, test.header, time.Minute, random); got != want {
+				t.Fatalf("header=%q random=%v delay=%s want=%s", test.header, random, got, want)
+			}
+		}
+	}
+}
+
+func TestRetryAfterWithinDeadline(t *testing.T) {
 	app, _, _ := testApp(t, "")
 	synctest.Test(t, func(t *testing.T) {
 		attempts := 0
 		start := time.Now()
+		deadline := start.Add(2100 * time.Millisecond)
+		ctx, cancel := context.WithDeadline(t.Context(), deadline)
+		defer cancel()
+		header := start.Add(2 * time.Second).UTC().Format(http.TimeFormat)
+		if got := retryDelay(1, header, time.Until(deadline), 0.9); got != 2045*time.Millisecond {
+			t.Fatalf("shortened delay=%s", got)
+		}
 		app.HTTPClient = &http.Client{Transport: listenRoundTripFunc(func(*http.Request) (*http.Response, error) {
 			attempts++
 			status, body := 503, `{"error":{"remediation":{"retry":"same_request"}}}`
 			if attempts == 2 {
 				status, body = 200, `{"data":{}}`
 			}
-			return &http.Response{StatusCode: status, Header: http.Header{"Retry-After": []string{"2"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+			return &http.Response{StatusCode: status, Header: http.Header{"Retry-After": []string{header}}, Body: io.NopCloser(strings.NewReader(body))}, nil
 		})}
-		response, err := app.doRequest(t.Context(), "https://api.example.com", "", "GET", "/v1/test", nil, "", false)
-		if err != nil || response == nil || attempts != 2 || time.Since(start) != 2*time.Second {
+		response, err := app.doRequest(ctx, "https://api.example.com", "", "GET", "/v1/test", nil, "", false)
+		if err != nil || response == nil || attempts != 2 || time.Since(start) < 2*time.Second || !time.Now().Before(deadline) {
 			t.Fatalf("attempts=%d elapsed=%s error=%v", attempts, time.Since(start), err)
 		}
 	})
