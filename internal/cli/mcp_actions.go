@@ -47,8 +47,8 @@ func mcpUserAction(text string) map[string]any {
 	return map[string]any{"actor": "user", "text": text}
 }
 
-// Calls always use the current server's tool mode and public control names.
-func (a *App) mcpOperationCall(cmd *Command, args map[string]any, policy mcpPolicy) map[string]any {
+// Build a follow-up call with public control names.
+func (a *App) mcpOperationCall(cmd *Command, args map[string]any) map[string]any {
 	arguments := maps.Clone(args)
 	if arguments == nil {
 		arguments = map[string]any{}
@@ -73,12 +73,6 @@ func (a *App) mcpOperationCall(cmd *Command, args map[string]any, policy mcpPoli
 			continue
 		}
 		public[name] = value
-	}
-	if !policy.defaultToolSet() {
-		for key, value := range public {
-			arguments[key] = value
-		}
-		return map[string]any{"tool": mcpToolName(cmd.CanonicalName), "arguments": arguments}
 	}
 	tool := "flint_read"
 	if mcpResultIsWrite(cmd, args) {
@@ -318,7 +312,7 @@ func (a *App) mcpRouteCall(method, path string, body map[string]any, policy mcpP
 		if environment == "live" && policy.allowLive {
 			args["_flint"] = map[string]any{"live": true}
 		}
-		return a.mcpOperationCall(cmd, args, policy)
+		return a.mcpOperationCall(cmd, args)
 	}
 	return nil
 }
@@ -420,7 +414,7 @@ func (a *App) mcpRecoveryActions(cmd *Command, args map[string]any, policy mcpPo
 				if environment == "live" && policy.allowLive {
 					inputs["_flint"] = map[string]any{"live": true}
 				}
-				actions = append(actions, mcpAgentAction("Look up the result before acting again. An empty list does not prove the write had no effect.", a.mcpOperationCall(target, inputs, policy)))
+				actions = append(actions, mcpAgentAction("Look up the result before acting again. An empty list does not prove the write had no effect.", a.mcpOperationCall(target, inputs)))
 			}
 		}
 	}
@@ -494,8 +488,6 @@ func (a *App) mcpNextActions(cmd *Command, args map[string]any, opts Options, po
 			}
 		case "read_only_server":
 			return append(actions, mcpUserAction("restart this MCP server without --read-only to permit writes."))
-		case "outside_tool_scope":
-			return append(actions, mcpUserAction("restart this MCP server with a wider --tools selection that includes the requested operation."))
 		case "credential_type":
 			return append(actions, mcpUserAction("restart this MCP server with the credential type this operation accepts; check flint_describe for its accepted credentials."))
 		}
@@ -538,7 +530,7 @@ func (a *App) mcpNextActions(cmd *Command, args map[string]any, opts Options, po
 			if environment != "sandbox" && !policy.allowDestructive {
 				text += " The server will ask the user to approve it."
 			}
-			return append(actions, mcpAgentAction(text, a.mcpOperationCall(cmd, confirmed, policy), cmd.OperationID))
+			return append(actions, mcpAgentAction(text, a.mcpOperationCall(cmd, confirmed), cmd.OperationID))
 		}
 		return append(actions, mcpUserAction("approve this operation in the MCP client before the agent proceeds."))
 	case "LIVE_ACKNOWLEDGEMENT_REQUIRED":
@@ -554,7 +546,7 @@ func (a *App) mcpNextActions(cmd *Command, args map[string]any, opts Options, po
 			}
 			controls["live"] = true
 			acknowledged["_flint"] = controls
-			return append(actions, mcpAgentAction("Acknowledge the live environment with live: true.", a.mcpOperationCall(cmd, acknowledged, policy), cmd.OperationID))
+			return append(actions, mcpAgentAction("Acknowledge the live environment with live: true.", a.mcpOperationCall(cmd, acknowledged), cmd.OperationID))
 		}
 	case "LIVE_ACCESS_DISABLED":
 		return append(actions, mcpUserAction("restart this MCP server with --allow-live, or configure a sandbox credential."))
@@ -612,7 +604,7 @@ func (a *App) mcpNextActions(cmd *Command, args map[string]any, opts Options, po
 				controls["idempotency_key"] = key
 			}
 			identical["_flint"] = controls
-			return append(actions, mcpAgentAction("After the supplied delay, resend the identical request.", a.mcpOperationCall(cmd, identical, policy), cmd.OperationID))
+			return append(actions, mcpAgentAction("After the supplied delay, resend the identical request.", a.mcpOperationCall(cmd, identical), cmd.OperationID))
 		case "after_refresh":
 			refresh := a.mcpRecoveryActions(cmd, args, policy, key, environment)
 			for _, action := range refresh {

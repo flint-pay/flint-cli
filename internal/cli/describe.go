@@ -319,7 +319,7 @@ func (d *commandDescription) applyExecutionExceptions(cmd *Command) {
 	case "mcp.serve":
 		d.Idempotency = "internal"
 		d.IdempotencyRule = "The operation and tool call decide the key rule."
-		d.KeyFlags = append(d.KeyFlags, "--read-only", "--allow-live", "--allow-destructive", "--tools")
+		d.KeyFlags = append(d.KeyFlags, "--read-only", "--allow-live", "--allow-destructive")
 	case "signup":
 		d.Idempotency = "internal"
 		d.IdempotencyRule = "Flint supplies keys for signup writes."

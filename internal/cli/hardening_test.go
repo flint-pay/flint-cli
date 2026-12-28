@@ -801,7 +801,7 @@ func TestMCPFlagsSerializeBooleansAndInheritServerContext(t *testing.T) {
 func TestMCPOutputTransformsReturnRawJSONValues(t *testing.T) {
 	app, _, _ := testApp(t, "")
 	cmd := mustMCPTool(t, app, "version")
-	result := app.runMCPTool(context.Background(), cmd, map[string]any{"_flint": map[string]any{"field": "cli_version"}}, mcpAllToolsOptions(t), mcpPolicy{allTools: true}, true)
+	result := app.runMCPTool(context.Background(), cmd, map[string]any{"_flint": map[string]any{"field": "cli_version"}}, mcpServeOptions(t), mcpPolicy{}, true)
 	if result["isError"] == true {
 		t.Fatalf("transform failed: %#v", result)
 	}
@@ -812,7 +812,7 @@ func TestMCPOutputTransformsReturnRawJSONValues(t *testing.T) {
 	if len(content) != 1 || content[0]["text"] != `"test"` {
 		t.Fatalf("scalar JSON result: %#v", content)
 	}
-	malformed := app.handleMCP(jsonRPCRequest{JSONRPC: "2.0", ID: 2, Method: "tools/call", Params: map[string]any{"name": "version", "arguments": map[string]any{"select": []any{true}}}}, mcpAllToolsOptions(t))
+	malformed := app.handleMCP(jsonRPCRequest{JSONRPC: "2.0", ID: 2, Method: "tools/call", Params: map[string]any{"name": "flint_read", "arguments": map[string]any{"operation": "version", "select": []any{true}}}}, mcpServeOptions(t))
 	malformedResult := malformed["result"].(map[string]any)
 	if malformedResult["isError"] != true || strings.Contains(fmt.Sprint(malformedResult), "structuredContent") {
 		t.Fatalf("malformed transform accepted: %#v", malformedResult)
@@ -1021,7 +1021,7 @@ func TestMCPRejectsMalformedToolCallsAsProtocolErrors(t *testing.T) {
 		{JSONRPC: "2.0", ID: 2, Method: "tools/call", Params: map[string]any{"name": "missing"}},
 		{JSONRPC: "2.0", ID: 3, Method: "tools/call", Params: map[string]any{"name": "version", "arguments": "invalid"}},
 	} {
-		response := app.handleMCP(req, mcpAllToolsOptions(t))
+		response := app.handleMCP(req, mcpServeOptions(t))
 		if code, _ := lookupPath(response, "error.code"); code != -32602 {
 			t.Fatalf("response = %#v", response)
 		}
@@ -1030,7 +1030,7 @@ func TestMCPRejectsMalformedToolCallsAsProtocolErrors(t *testing.T) {
 
 func TestMCPOlderProtocolOmitsNewStructuredOutputFields(t *testing.T) {
 	app, _, _ := testApp(t, "")
-	listed := app.handleMCPVersion(jsonRPCRequest{JSONRPC: "2.0", ID: 1, Method: "tools/list"}, mcpAllToolsOptions(t), "2025-03-26")
+	listed := app.handleMCPVersion(jsonRPCRequest{JSONRPC: "2.0", ID: 1, Method: "tools/list"}, mcpServeOptions(t), "2025-03-26")
 	tools, ok := listed["result"].(map[string]any)["tools"].([]map[string]any)
 	if !ok || len(tools) == 0 {
 		t.Fatalf("tools/list response = %#v", listed)
@@ -1038,7 +1038,7 @@ func TestMCPOlderProtocolOmitsNewStructuredOutputFields(t *testing.T) {
 	if _, exists := tools[0]["outputSchema"]; exists {
 		t.Fatalf("2025-03-26 tool unexpectedly includes outputSchema: %#v", tools[0])
 	}
-	called := app.handleMCPVersion(jsonRPCRequest{JSONRPC: "2.0", ID: 2, Method: "tools/call", Params: map[string]any{"name": "version", "arguments": map[string]any{}}}, mcpAllToolsOptions(t), "2025-03-26")
+	called := app.handleMCPVersion(jsonRPCRequest{JSONRPC: "2.0", ID: 2, Method: "tools/call", Params: map[string]any{"name": "flint_read", "arguments": map[string]any{"operation": "version"}}}, mcpServeOptions(t), "2025-03-26")
 	if _, exists := called["result"].(map[string]any)["structuredContent"]; exists {
 		t.Fatalf("2025-03-26 result unexpectedly includes structuredContent: %#v", called)
 	}

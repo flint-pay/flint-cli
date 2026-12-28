@@ -24,13 +24,6 @@
         },
         {
           "type": "named",
-          "name": "--tools",
-          "description": "Opt into typed tools for comma-separated or repeated operation IDs, dotted resource prefixes, or typed names. Use all for every available operation. Search, describe, and help use the same scope. Omit for five discovery tools.",
-          "isRequired": false,
-          "format": "string"
-        },
-        {
-          "type": "named",
           "name": "--read-only",
           "description": "Expose read operations only and refuse every write.",
           "isRequired": false,

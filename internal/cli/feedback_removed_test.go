@@ -73,7 +73,7 @@ func TestMCPStartsAndListsToolsWithoutFeedbackConsent(t *testing.T) {
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"test","version":"1"},"capabilities":{"elicitation":{"form":{}}}}}` + "\n" +
 			`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
 			`{"jsonrpc":"2.0","id":2,"method":"tools/list"}` + "\n")
-	if exit := app.Run([]string{"mcp", "serve", "--tools", "all"}); exit != ExitOK {
+	if exit := app.Run([]string{"mcp", "serve"}); exit != ExitOK {
 		t.Fatalf("exit=%d: %s", exit, stderr)
 	}
 	if stderr.Len() != 0 {

@@ -92,7 +92,7 @@ func TestMCPMixedAuthAccessTokenSafety(t *testing.T) {
 				}
 				args["_flint"] = controls
 			}
-			result := mcpCall(t, app, mcpAllToolsOptions(t, test.flags...), "sandboxes_create", args)
+			result := mcpCall(t, app, mcpServeOptions(t, test.flags...), "sandboxes.create", args)
 			if auths != 1 || (writes == 1) != test.write || writes > 1 || (result["isError"] == true) == test.write {
 				t.Fatalf("auths=%d writes=%d result=%v", auths, writes, result)
 			}

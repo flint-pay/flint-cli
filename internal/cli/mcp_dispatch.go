@@ -30,48 +30,33 @@ func (a *App) mcpDispatch(ctx context.Context, id any, tool string, input map[st
 		}
 		return rpcResult(id, mcpToolResult(map[string]any{"data": value}, structured, false, ""))
 	}
-	var name string
+	if tool != "flint_read" && tool != "flint_write" {
+		return rpcError(id, -32602, "Unknown tool. Use flint_search to find an operation ID, then call flint_read or flint_write with that ID.")
+	}
 	arguments, controls := map[string]any{}, map[string]any{}
-	discovery := policy.defaultToolSet() && (tool == "flint_read" || tool == "flint_write")
-	if discovery {
-		raw, exists := input["operation"]
-		name, _ = raw.(string)
-		if !exists {
-			return fail(mcpInputError([]mcpInputProblem{mcpPlainProblem(mcpInputBodyLocation, "operation", "REQUIRED", "operation is required.")}))
-		}
-		if strings.TrimSpace(name) == "" {
-			return fail(mcpInputError([]mcpInputProblem{mcpPlainProblem(mcpInputBodyLocation, "operation", "INVALID_VALUE", "operation must be a nonempty string.")}))
-		}
-		if raw, exists := input["arguments"]; exists {
-			if encoded, ok := raw.(string); ok {
-				if err := decodeJSONNumbers([]byte(encoded), &arguments); err != nil || arguments == nil {
-					return fail(mcpInputError([]mcpInputProblem{mcpPlainProblem(mcpInputBodyLocation, "arguments", "INVALID_VALUE", "arguments must be a JSON object.")}))
-				}
-			} else if object, ok := raw.(map[string]any); ok {
-				arguments = maps.Clone(object)
-			} else {
-				return fail(mcpInputError([]mcpInputProblem{mcpPlainProblem(mcpInputBodyLocation, "arguments", "INVALID_VALUE", "arguments must be an object.")}))
+	raw, exists := input["operation"]
+	name, _ := raw.(string)
+	if !exists {
+		return fail(mcpInputError([]mcpInputProblem{mcpPlainProblem(mcpInputBodyLocation, "operation", "REQUIRED", "operation is required.")}))
+	}
+	if strings.TrimSpace(name) == "" {
+		return fail(mcpInputError([]mcpInputProblem{mcpPlainProblem(mcpInputBodyLocation, "operation", "INVALID_VALUE", "operation must be a nonempty string.")}))
+	}
+	if raw, exists := input["arguments"]; exists {
+		if encoded, ok := raw.(string); ok {
+			if err := decodeJSONNumbers([]byte(encoded), &arguments); err != nil || arguments == nil {
+				return fail(mcpInputError([]mcpInputProblem{mcpPlainProblem(mcpInputBodyLocation, "arguments", "INVALID_VALUE", "arguments must be a JSON object.")}))
 			}
+		} else if object, ok := raw.(map[string]any); ok {
+			arguments = maps.Clone(object)
+		} else {
+			return fail(mcpInputError([]mcpInputProblem{mcpPlainProblem(mcpInputBodyLocation, "arguments", "INVALID_VALUE", "arguments must be an object.")}))
 		}
-		for key, value := range input {
-			if key != "operation" && key != "arguments" {
-				controls[key] = value
-			}
+	}
+	for key, value := range input {
+		if key != "operation" && key != "arguments" {
+			controls[key] = value
 		}
-	} else {
-		if policy.defaultToolSet() {
-			return a.mcpUnknownToolError(id, tool, policy)
-		}
-		index, err := a.mcpOperationIndex(policy)
-		if err != nil {
-			return fail(mcpDiscoverySnapshotError(err))
-		}
-		entry, ok := index.Lookup(tool)
-		if !ok || tool != mcpToolName(entry.ID) {
-			return a.mcpUnknownToolError(id, tool, policy)
-		}
-		name = entry.ID
-		arguments = maps.Clone(input)
 	}
 	cmd, entry, e := a.mcpResolveOperation(name, policy)
 	errorCommand = cmd
@@ -83,7 +68,7 @@ func (a *App) mcpDispatch(ctx context.Context, id any, tool string, input map[st
 	if e != nil {
 		return fail(e)
 	}
-	if discovery && ((tool == "flint_read") != (entry.Kind == "read")) {
+	if (tool == "flint_read") != (entry.Kind == "read") {
 		if _, requested := controls["dry_run"]; entry.Kind == "read" && requested {
 			return fail(mcpInputError([]mcpInputProblem{mcpPlainProblem(mcpInputControlLocation, "dry_run", "NOT_ALLOWED", "Dry runs are unavailable for "+entry.ID+" because it is a read operation.")}))
 		}
@@ -98,18 +83,6 @@ func (a *App) mcpDispatch(ctx context.Context, id any, tool string, input map[st
 		e.Message += notice
 		e.Details = map[string]any{"reason": "wrong_tool", "call": map[string]any{"tool": other, "arguments": displayInput}}
 		return fail(e)
-	}
-	names := mcpReadControls
-	if entry.Kind == "write" {
-		names = mcpWriteControls
-	}
-	if !discovery {
-		for _, key := range names {
-			if value, exists := arguments[key]; exists {
-				controls[key] = value
-				delete(arguments, key)
-			}
-		}
 	}
 	if cmd.CanonicalName == "signup" {
 		if message := a.mcpSignupViolation(opts); message != "" {

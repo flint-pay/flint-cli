@@ -48,7 +48,7 @@ func discoveryFields(t *testing.T, value any) map[string]map[string]any {
 func TestMCPDiscoveryOfflineExposure(t *testing.T) {
 	app := discoveryFixture(t)
 	policy := app.mcpPolicy(defaultOptions())
-	for _, name := range []string{"payment-intents.get", "payment-intents get", "payment_intents_get"} {
+	for _, name := range []string{"payment-intents.get", "payment-intents get"} {
 		cmd, entry, e := app.mcpResolveOperation(name, policy)
 		if e != nil || cmd == nil || entry.ID != "payment-intents.get" {
 			t.Fatalf("resolve %q: %+v %v", name, entry, e)
@@ -60,37 +60,9 @@ func TestMCPDiscoveryOfflineExposure(t *testing.T) {
 			t.Errorf("hidden %s: %v", name, e)
 		}
 	}
-	for _, name := range []string{"payment-intents.get", "payment-intents_get"} {
-		if _, ok := app.mcpTool(name, policy); ok {
-			t.Errorf("non-exact typed name accepted: %q", name)
-		}
-	}
-	if _, ok := app.mcpTool("payment_intents_get", policy); !ok {
-		t.Fatal("all-underscore typed name unavailable")
-	}
-	for _, flags := range [][]string{{"--tools", "payment-intents"}, {"--tools", "payment_intents"}, {"--tools", "payment_intents_get"}} {
-		opts := mcpServeOptions(t, flags...)
-		if e := app.validateMCPServeOptions(opts); e != nil {
-			t.Fatalf("scope %v: %v", flags, e)
-		}
-		p := app.mcpPolicy(opts)
-		if _, _, e := app.mcpResolveOperation("payment-intents.get", p); e != nil {
-			t.Fatal(e)
-		}
-		if _, _, e := app.mcpResolveOperation("customers.get", p); e == nil || !strings.Contains(fmt.Sprint(e.Details), "outside_tool_scope") {
-			t.Fatalf("outside scope: %v", e)
-		}
-	}
-	if e := app.validateMCPServeOptions(mcpServeOptions(t, "--tools", "default")); e == nil || e.Code != "UNKNOWN_TOOL_PREFIX" {
-		t.Fatalf("retired default scope: %v", e)
-	}
-	if e := app.validateMCPServeOptions(mcpServeOptions(t, "--tools", "custmers")); e == nil || e.Code != "UNKNOWN_TOOL_PREFIX" {
-		t.Fatalf("misspelled group: %v", e)
-	} else {
-		details := e.Details.(map[string]any)
-		suggestions := details["suggestions"].([]string)
-		if len(suggestions) == 0 || suggestions[0] != "customers" {
-			t.Fatalf("misspelled group suggestions: %v", suggestions)
+	for _, name := range []string{"payment-intents_get", "payment_intents_get"} {
+		if _, _, e := app.mcpResolveOperation(name, policy); e == nil || e.Code != "UNKNOWN_OPERATION" {
+			t.Fatalf("removed alias %q: %v", name, e)
 		}
 	}
 	readOnly := app.mcpPolicy(mcpServeOptions(t, "--read-only"))
@@ -110,44 +82,31 @@ func TestMCPDiscoveryOfflineExposure(t *testing.T) {
 	}
 }
 
-func TestMCPReadOnlyAdvertisesPOSTReads(t *testing.T) {
+func TestMCPReadOnlyAllowsPOSTReads(t *testing.T) {
 	app := discoveryFixture(t)
-	opts := mcpServeOptions(t, "--read-only", "--tools",
-		"license-keys,email-preference-links,email-preferences,gift-cards,tickets,delivery-previews,discount-previews,order-edit-previews,return-previews,risk-previews,subscription-previews")
-	policy := app.mcpPolicy(opts)
-	tools, e := app.mcpAdvertisedTools(policy, "2025-06-18")
-	if e != nil {
-		t.Fatal(e)
-	}
-	hints := map[string]any{}
-	for _, tool := range tools {
-		hints[tool["name"].(string)] = tool["annotations"].(map[string]any)["readOnlyHint"]
-	}
+	policy := app.mcpPolicy(mcpServeOptions(t, "--read-only"))
 	for _, name := range []string{
-		"license_keys_lookup", "license_keys_validate", "email_preference_links_lookup",
-		"email_preferences_lookup", "gift_cards_lookup", "tickets_lookup",
-		"delivery_previews_create", "discount_previews_create", "order_edit_previews_create",
-		"return_previews_create", "risk_previews_create", "subscription_previews_create",
+		"license-keys.lookup", "license-keys.validate", "email-preference-links.lookup",
+		"email-preferences.lookup", "gift-cards.lookup", "tickets.lookup",
+		"delivery-previews.create", "discount-previews.create", "order-edit-previews.create",
+		"return-previews.create", "risk-previews.create", "subscription-previews.create",
 	} {
-		if hints[name] != true {
-			t.Errorf("%s should be advertised with readOnlyHint", name)
+		if _, entry, e := app.mcpResolveOperation(name, policy); e != nil || entry.Kind != "read" {
+			t.Errorf("%s: %v", name, e)
 		}
 	}
-	if _, ok := hints["license_keys_disable"]; ok {
-		t.Error("license key mutation advertised in read-only mode")
+	if _, _, e := app.mcpResolveOperation("license-keys.disable", policy); e == nil {
+		t.Error("license key mutation in read-only mode")
 	}
 }
 
 func TestMCPDiscoveryDefinitionBudgets(t *testing.T) {
 	app := discoveryFixture(t)
-	for mask := 0; mask < 16; mask++ {
+	for mask := 0; mask < 8; mask++ {
 		flags := []string{}
-		for bit, flag := range []string{"--allow-live", "--allow-destructive", "--read-only", "--tools"} {
+		for bit, flag := range []string{"--allow-live", "--allow-destructive", "--read-only"} {
 			if mask&(1<<bit) != 0 {
 				flags = append(flags, flag)
-				if flag == "--tools" {
-					flags = append(flags, "customers")
-				}
 			}
 		}
 		policy := app.mcpPolicy(mcpServeOptions(t, flags...))
@@ -155,10 +114,7 @@ func TestMCPDiscoveryDefinitionBudgets(t *testing.T) {
 		if utf8.RuneCountInString(instructions) > 1400 {
 			t.Errorf("instructions %v: %d chars", flags, utf8.RuneCountInString(instructions))
 		}
-		tools, e := app.mcpAdvertisedTools(policy, latestMCPProtocolVersion)
-		if e != nil {
-			t.Fatal(e)
-		}
+		tools := mcpDiscoveryTools(policy, latestMCPProtocolVersion)
 		names := map[string]bool{}
 		for _, tool := range tools {
 			name := tool["name"].(string)
@@ -174,20 +130,16 @@ func TestMCPDiscoveryDefinitionBudgets(t *testing.T) {
 		if !names["flint_search"] || !names["flint_describe"] || !names["flint_help"] {
 			t.Errorf("missing discovery helpers: %v", names)
 		}
-		if policy.defaultToolSet() {
-			want, budget := 5, 6500
-			if policy.readOnly {
-				want, budget = 4, 5000
-			}
-			raw, _ := json.Marshal(rpcResult(1, map[string]any{"tools": tools}))
-			if len(tools) != want || len(raw) > budget {
-				t.Errorf("discovery %v: count=%d bytes=%d budget=%d", flags, len(tools), len(raw), budget)
-			}
-		} else if names["flint_read"] || names["flint_write"] || !names["customers_get"] || names["payment_intents_get"] {
-			t.Errorf("typed scope: %v", names)
+		want, budget := 5, 6500
+		if policy.readOnly {
+			want, budget = 4, 5000
 		}
-		if policy.readOnly && (names["flint_write"] || names["customers_create"]) {
-			t.Errorf("read-only exposes writes: %v", names)
+		raw, _ := json.Marshal(rpcResult(1, map[string]any{"tools": tools}))
+		if len(tools) != want || len(raw) > budget {
+			t.Errorf("discovery %v: count=%d bytes=%d budget=%d", flags, len(tools), len(raw), budget)
+		}
+		if !names["flint_read"] || names["flint_write"] == policy.readOnly {
+			t.Errorf("incorrect read/write tools: %v", names)
 		}
 	}
 	for _, version := range []string{"2024-11-05", "2025-03-26", "2025-06-18"} {
@@ -202,7 +154,7 @@ func TestMCPDiscoveryDefinitionBudgets(t *testing.T) {
 func TestMCPDiscoveryViews(t *testing.T) {
 	app := discoveryFixture(t)
 	policy := app.mcpPolicy(defaultOptions())
-	refund := discoveryData(t, app, policy, "flint_describe", map[string]any{"operation": "refunds_create"})
+	refund := discoveryData(t, app, policy, "flint_describe", map[string]any{"operation": "refunds.create"})
 	fields := discoveryFields(t, refund["arguments"])
 	if refund["operation"] != "refunds.create" || refund["route"] != "POST /v1/refunds" || refund["idempotency_key"] != "required" || refund["confirm"] != true || fields["refund_type"]["required"] != true || refund["variants"] == nil {
 		t.Fatalf("refund header/variant metadata missing: %v", refund)
@@ -253,11 +205,6 @@ func TestMCPDiscoveryInvoiceConfirmationIsConditional(t *testing.T) {
 	if summary["confirm"] != nil || summary["confirm_when"] != mcpInvoiceConfirmationCondition {
 		t.Fatalf("search has unexpected confirmation metadata: %v", summary)
 	}
-	cmd := mustMCPTool(t, app, "invoices.create")
-	description := mcpTypedDescription(cmd, entry)
-	if strings.Contains(description, "Needs confirm: true.") || !strings.Contains(description, mcpInvoiceConfirmationCondition) {
-		t.Fatalf("typed description has unexpected confirmation guidance: %s", description)
-	}
 }
 
 func TestMCPDiscoverySearchAndHelp(t *testing.T) {
@@ -280,19 +227,19 @@ func TestMCPDiscoverySearchAndHelp(t *testing.T) {
 			t.Errorf("help %q: %d bytes > %d", tc.topic, len(raw), tc.budget)
 		}
 	}
-	scoped := app.mcpPolicy(mcpServeOptions(t, "--tools", "customers", "--read-only"))
+	scoped := app.mcpPolicy(mcpServeOptions(t, "--read-only"))
 	index, _ := app.mcpOperationIndex(scoped)
 	value := discoveryData(t, app, scoped, "flint_search", map[string]any{"query": "customers", "limit": 50})
 	for _, result := range value["results"].([]map[string]any) {
 		if name, ok := result["operation"].(string); ok {
 			entry, _ := index.Lookup(name)
-			if !strings.HasPrefix(name, "customers.") || entry.Kind != "read" {
+			if entry.Kind != "read" {
 				t.Errorf("outside scope: %v", result)
 			}
 		}
 	}
 	groups := discoveryData(t, app, scoped, "flint_help", map[string]any{})["groups"].(map[string]int)
-	if len(groups) != 1 || groups["customers"] == 0 {
+	if groups["orders"] == 0 || groups["customers"] == 0 {
 		t.Errorf("scope groups=%v", groups)
 	}
 	for _, args := range []map[string]any{{"query": ""}, {"query": "orders", "limit": 51}, {"query": "orders", "unknown": true}} {

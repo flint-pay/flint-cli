@@ -529,6 +529,9 @@ func isShortFlag(token string) bool {
 
 func unknownFlagError(token string, allowed map[string]bool) *CLIError {
 	key, _, _ := strings.Cut(strings.TrimLeft(token, "-"), "=")
+	if key == "tools" {
+		return usageError("UNSUPPORTED_FLAG", "--tools was removed. Start flint mcp serve without it. Use flint_search to find operations for flint_read and flint_write.", key)
+	}
 	if key == "follow" {
 		return usageError("UNSUPPORTED_FLAG", "--follow applies only to api-request-logs list.", key)
 	}

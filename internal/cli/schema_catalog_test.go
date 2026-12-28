@@ -101,7 +101,7 @@ func TestSchemaEventsCompactAndFiltered(t *testing.T) {
 			if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
 				t.Fatal(err)
 			}
-			want, e := mcpEventSchemas(filter)
+			want, e := eventSchemas(filter)
 			if e != nil {
 				t.Fatal(e)
 			}

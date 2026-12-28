@@ -52,7 +52,7 @@ func TestIndexEffectsScopesAndRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	create, _ := ix.Lookup("things_create")
+	create, _ := ix.Lookup("things.create")
 	update, _ := ix.Lookup("things update")
 	del, _ := ix.Lookup("things.delete")
 	listen, _ := ix.Lookup("listen")
@@ -85,8 +85,12 @@ func TestIndexEffectsScopesAndRecovery(t *testing.T) {
 	}
 }
 
-func TestIndexCollision(t *testing.T) {
-	if _, err := New([]Command{{Name: "a-b.get"}, {Name: "a.b.get"}}, []byte(`{}`)); err == nil {
-		t.Fatal("typed collision accepted")
+func TestIndexDoesNotCreateTypedAliases(t *testing.T) {
+	ix, err := New([]Command{{Name: "a-b.get"}, {Name: "a.b.get"}}, []byte(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := ix.Lookup("a_b_get"); ok {
+		t.Fatal("removed typed alias accepted")
 	}
 }

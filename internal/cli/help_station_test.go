@@ -508,20 +508,13 @@ func TestSupportOpenRejectsAnUndocumentedProductArea(t *testing.T) {
 	}
 }
 
-func TestSupportOpenIsNotOfferedToAgentsOverMCP(t *testing.T) {
-	command, ok := NewRegistry().ByName("support.open")
-	if !ok {
-		t.Fatal("support.open is not registered")
-	}
-	if mcpCommandExposed(command) {
-		t.Error("support.open is exposed as an MCP tool; an agent cannot use a browser window")
-	}
-	search, ok := NewRegistry().ByName("help.search")
-	if !ok {
-		t.Fatal("help.search is not registered")
-	}
-	if !mcpCommandExposed(search) {
-		t.Error("help.search should be available to agents over MCP")
+func TestMCPHidesTerminalSupportAndHelpCommands(t *testing.T) {
+	app := discoveryFixture(t)
+	policy := app.mcpPolicy(defaultOptions())
+	for _, name := range []string{"support.open", "help.search"} {
+		if _, entry, e := app.mcpResolveOperation(name, policy); entry.ID != name || e == nil || e.Code != "OPERATION_NOT_AVAILABLE" {
+			t.Errorf("unexpected exposure of %s: %v", name, e)
+		}
 	}
 }
 

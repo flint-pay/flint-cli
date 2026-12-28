@@ -130,48 +130,39 @@ func TestPartnerMissingMerchantGuidance(t *testing.T) {
 }
 
 func TestPartnerMCPSelection(t *testing.T) {
-	for _, typed := range []bool{false, true} {
-		for _, pinned := range []bool{false, true} {
-			t.Run(fmt.Sprintf("typed=%v/pinned=%v", typed, pinned), func(t *testing.T) {
-				targets := []string{}
-				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					targets = append(targets, r.Header.Get("Flint-Merchant-Id"))
-					if r.Header.Get("Flint-Sandbox-Id") != "test_target" {
-						t.Error("missing sandbox")
-					}
-					fmt.Fprint(w, `{"data":{"merchant_id":"mer_target"}}`)
-				}))
-				defer server.Close()
-				app, _, _ := partnerTestApp(t, server.URL)
-				flags := []string{"--sandbox", "test_target"}
-				if pinned {
-					flags = append(flags, "--merchant", "mer_target")
+	for _, pinned := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pinned=%v", pinned), func(t *testing.T) {
+			targets := []string{}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				targets = append(targets, r.Header.Get("Flint-Merchant-Id"))
+				if r.Header.Get("Flint-Sandbox-Id") != "test_target" {
+					t.Error("missing sandbox")
 				}
-				if typed {
-					flags = append(flags, "--tools", "merchant.get")
+				fmt.Fprint(w, `{"data":{"merchant_id":"mer_target"}}`)
+			}))
+			defer server.Close()
+			app, _, _ := partnerTestApp(t, server.URL)
+			flags := []string{"--sandbox", "test_target"}
+			if pinned {
+				flags = append(flags, "--merchant", "mer_target")
+			}
+			opts := mcpServeOptions(t, flags...)
+			tool := "flint_read"
+			input := map[string]any{"operation": "merchant.get", "merchant": "mer_target"}
+			result := mcpCall(t, app, opts, tool, input)
+			if result["isError"] == true || len(targets) != 1 || targets[0] != "mer_target" {
+				t.Fatalf("targets=%v result=%s", targets, mcpResultText(result))
+			}
+			input["merchant"] = "mer_second"
+			result = mcpCall(t, app, opts, tool, input)
+			if pinned {
+				if result["isError"] != true || len(targets) != 1 {
+					t.Fatalf("pin bypass: %v %s", targets, mcpResultText(result))
 				}
-				opts := mcpServeOptions(t, flags...)
-				tool := "flint_read"
-				input := map[string]any{"operation": "merchant.get", "merchant": "mer_target"}
-				if typed {
-					tool = "merchant_get"
-					delete(input, "operation")
-				}
-				result := mcpCall(t, app, opts, tool, input)
-				if result["isError"] == true || len(targets) != 1 || targets[0] != "mer_target" {
-					t.Fatalf("targets=%v result=%s", targets, mcpResultText(result))
-				}
-				input["merchant"] = "mer_second"
-				result = mcpCall(t, app, opts, tool, input)
-				if pinned {
-					if result["isError"] != true || len(targets) != 1 {
-						t.Fatalf("pin bypass: %v %s", targets, mcpResultText(result))
-					}
-				} else if result["isError"] == true || len(targets) != 2 || targets[1] != "mer_second" {
-					t.Fatalf("targets=%v result=%s", targets, mcpResultText(result))
-				}
-			})
-		}
+			} else if result["isError"] == true || len(targets) != 2 || targets[1] != "mer_second" {
+				t.Fatalf("targets=%v result=%s", targets, mcpResultText(result))
+			}
+		})
 	}
 }
 
@@ -257,35 +248,27 @@ func TestPartnerMCPUnknownPermissions(t *testing.T) {
 }
 
 func TestPartnerMCPRecoveryKeepsMerchant(t *testing.T) {
-	for _, typed := range []bool{false, true} {
-		t.Run(fmt.Sprint(typed), func(t *testing.T) {
-			app, _, _ := partnerTestApp(t, "http://127.0.0.1:1")
-			flags := []string{}
-			if typed {
-				flags = []string{"--tools", "all"}
-			}
-			policy := app.mcpPolicy(mcpServeOptions(t, flags...))
-			for _, name := range []string{"refunds.create", "customers.update"} {
-				cmd := mustMCPTool(t, app, name)
-				args := map[string]any{"customer_id": "cus_target", "order_id": "ord_target", "_flint": map[string]any{"merchant": "mer_target"}}
-				err := networkError("CLIENT_TIMEOUT", "Timed out", nil)
-				err.Details = map[string]any{"outcome": "unknown"}
-				err.idempotencyKey = "partner-recovery-key"
-				err.requestSent = true
-				actions := app.mcpNextActions(cmd, args, defaultOptions(), policy, err, "unverified")
-				calls := 0
-				for _, action := range actions {
-					if call, ok := action["call"].(map[string]any); ok {
-						calls++
-						if lookupPathValue(call, "arguments.merchant") != "mer_target" {
-							t.Fatalf("target lost: %v", call)
-						}
-					}
-				}
-				if calls == 0 {
-					t.Fatalf("no recovery calls: %v", actions)
+	app, _, _ := partnerTestApp(t, "http://127.0.0.1:1")
+	policy := app.mcpPolicy(defaultOptions())
+	for _, name := range []string{"refunds.create", "customers.update"} {
+		cmd := mustMCPTool(t, app, name)
+		args := map[string]any{"customer_id": "cus_target", "order_id": "ord_target", "_flint": map[string]any{"merchant": "mer_target"}}
+		err := networkError("CLIENT_TIMEOUT", "Timed out", nil)
+		err.Details = map[string]any{"outcome": "unknown"}
+		err.idempotencyKey = "partner-recovery-key"
+		err.requestSent = true
+		actions := app.mcpNextActions(cmd, args, defaultOptions(), policy, err, "unverified")
+		calls := 0
+		for _, action := range actions {
+			if call, ok := action["call"].(map[string]any); ok {
+				calls++
+				if lookupPathValue(call, "arguments.merchant") != "mer_target" {
+					t.Fatalf("target lost: %v", call)
 				}
 			}
-		})
+		}
+		if calls == 0 {
+			t.Fatalf("no recovery calls: %v", actions)
+		}
 	}
 }

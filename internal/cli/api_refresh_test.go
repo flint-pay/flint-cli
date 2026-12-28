@@ -87,7 +87,7 @@ func TestOAuthTokenOutputSchemaAcceptsPartnerAndCLITokens(t *testing.T) {
 		t.Fatal("OAuth token operation missing")
 	}
 	command := &Command{OperationID: operation.OperationID, OutputSchema: responseSchemaName(operation.Responses)}
-	schema, err := schemaForCommand(command, false)
+	schema, err := commandSchema(command, false)
 	if err != nil {
 		t.Fatal(err)
 	}

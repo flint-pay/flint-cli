@@ -70,39 +70,29 @@ func TestMCPScopeActionsHonorLiveOnlyMetadata(t *testing.T) {
 }
 
 func TestMCPActionsRetryAndRecoveryUseCurrentTools(t *testing.T) {
-	for _, typed := range []bool{false, true} {
-		t.Run(fmt.Sprint(typed), func(t *testing.T) {
-			app, _, _ := testApp(t, "")
-			opts := defaultOptions()
-			if typed {
-				opts = mcpAllToolsOptions(t)
-			}
-			policy := app.mcpPolicy(opts)
-			cmd := mustMCPTool(t, app, "customers.create")
-			args := map[string]any{"name": "A 'quoted' name", "_flint": map[string]any{"idempotency_key": "same-key", "select": []any{"name"}}}
-			before := cloneErrorJSON(args)
-			e := mcpActionAPIError("RATE_LIMIT_EXCEEDED", "same_request", nil)
-			e.HTTPStatus = 429
-			e.idempotencyKey = "same-key"
-			actions := app.mcpNextActions(cmd, args, opts, policy, e, "sandbox")
-			call := actions[0]["call"]
-			if !reflect.DeepEqual(call, app.mcpOperationCall(cmd, args, policy)) || !reflect.DeepEqual(args, before) {
-				t.Fatalf("call=%v args=%v", call, args)
-			}
-			refund := mustMCPTool(t, app, "refunds.create")
-			unknown := networkError("CLIENT_TIMEOUT", "The request timed out.", nil)
-			unknown.requestSent = true
-			unknown.Details = map[string]any{"outcome": "unknown", "idempotency_key": "refund-key"}
-			actions = app.mcpNextActions(refund, map[string]any{"payment_intent_id": "pi_synthetic"}, opts, policy, unknown, "sandbox")
-			read := actions[0]["call"].(map[string]any)
-			want := "flint_read"
-			if typed {
-				want = "refunds_list"
-			}
-			if read["tool"] != want || !strings.Contains(fmt.Sprint(read["arguments"]), "refund-key") || !strings.Contains(fmt.Sprint(actions[0]["text"]), "same idempotency_key") {
-				t.Fatal(actions)
-			}
-		})
+	app, _, _ := testApp(t, "")
+	opts := defaultOptions()
+	policy := app.mcpPolicy(opts)
+	cmd := mustMCPTool(t, app, "customers.create")
+	args := map[string]any{"name": "A 'quoted' name", "_flint": map[string]any{"idempotency_key": "same-key", "select": []any{"name"}}}
+	before := cloneErrorJSON(args)
+	e := mcpActionAPIError("RATE_LIMIT_EXCEEDED", "same_request", nil)
+	e.HTTPStatus = 429
+	e.idempotencyKey = "same-key"
+	actions := app.mcpNextActions(cmd, args, opts, policy, e, "sandbox")
+	call := actions[0]["call"]
+	if !reflect.DeepEqual(call, app.mcpOperationCall(cmd, args)) || !reflect.DeepEqual(args, before) {
+		t.Fatalf("call=%v args=%v", call, args)
+	}
+	refund := mustMCPTool(t, app, "refunds.create")
+	unknown := networkError("CLIENT_TIMEOUT", "The request timed out.", nil)
+	unknown.requestSent = true
+	unknown.Details = map[string]any{"outcome": "unknown", "idempotency_key": "refund-key"}
+	actions = app.mcpNextActions(refund, map[string]any{"payment_intent_id": "pi_synthetic"}, opts, policy, unknown, "sandbox")
+	read := actions[0]["call"].(map[string]any)
+	want := "flint_read"
+	if read["tool"] != want || !strings.Contains(fmt.Sprint(read["arguments"]), "refund-key") || !strings.Contains(fmt.Sprint(actions[0]["text"]), "same idempotency_key") {
+		t.Fatal(actions)
 	}
 }
 
@@ -123,12 +113,6 @@ func TestMCPAPINextActionsMapRoutesAndPreserveHumanOwnership(t *testing.T) {
 	if call["tool"] != "flint_read" || args["operation"] != "payment-intents.get" || args["arguments"].(map[string]any)["payment_intent_id"] != "pi_synthetic" || !reflect.DeepEqual(raw, before) {
 		t.Fatalf("actions=%v raw=%v", actions, raw)
 	}
-	// Narrow tool scopes must never offer an agent a call to an unavailable tool.
-	policy := app.mcpPolicy(mcpServeOptions(t, "--tools", "refunds"))
-	actions = app.mcpNextActions(mustMCPTool(t, app, "refunds.create"), nil, defaultOptions(), policy, e, "sandbox")
-	if actions[0]["actor"] != "user" {
-		t.Fatal(actions)
-	}
 }
 
 func TestMCPDefiniteRefusalNeverOffersAutomaticResend(t *testing.T) {
@@ -139,7 +123,7 @@ func TestMCPDefiniteRefusalNeverOffersAutomaticResend(t *testing.T) {
 	actions := app.mcpNextActions(cmd, args, defaultOptions(), app.mcpPolicy(defaultOptions()), e, "sandbox")
 	for _, action := range actions {
 		call, _ := action["call"].(map[string]any)
-		if call["tool"] == "flint_write" || call["tool"] == "customers_create" || strings.Contains(fmt.Sprint(action), "same idempotency_key") {
+		if call["tool"] == "flint_write" || strings.Contains(fmt.Sprint(action), "same idempotency_key") {
 			t.Fatal(actions)
 		}
 	}

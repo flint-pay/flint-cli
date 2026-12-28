@@ -258,7 +258,7 @@ func TestCommandTreeConcurrentMCPReaders(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := 0; i < 20; i++ {
-				a.mcpAllTools()
+				a.mcpCommand("orders.list")
 			}
 		}()
 		wg.Wait()

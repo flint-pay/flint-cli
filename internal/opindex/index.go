@@ -3,7 +3,6 @@ package opindex
 import (
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -176,8 +175,6 @@ func New(commands []Command, document []byte) (*Index, error) {
 		}
 		return ix.Entries[i].ID < ix.Entries[j].ID
 	})
-	typed := map[string]string{}
-	validName := regexp.MustCompile(`^[a-z0-9_]{1,52}$`)
 	for _, entry := range ix.Entries {
 		if entry.Type != "operation" {
 			continue
@@ -187,21 +184,9 @@ func New(commands []Command, document []byte) (*Index, error) {
 		for _, alias := range entry.Aliases {
 			ix.names[alias] = entry.ID
 		}
-		name := ToolName(entry.ID)
-		if !validName.MatchString(name) {
-			return nil, fmt.Errorf("invalid typed name for %s: %s", entry.ID, name)
-		}
-		if old, exists := typed[name]; exists && old != entry.ID {
-			return nil, fmt.Errorf("typed name collision: %s and %s", old, entry.ID)
-		}
-		typed[name] = entry.ID
-		ix.names[name] = entry.ID
+
 	}
 	return ix, nil
-}
-
-func ToolName(id string) string {
-	return strings.NewReplacer(".", "_", "-", "_").Replace(strings.ToLower(id))
 }
 
 func (ix *Index) Lookup(name string) (Entry, bool) {

@@ -306,22 +306,6 @@ func TestMCPQueryTimeDescriptions(t *testing.T) {
 	if description, _ := field["description"].(string); !strings.Contains(description, queryTimeGuidance) || field["format"] != nil {
 		t.Fatalf("discovery time guidance missing: %v", field)
 	}
-	full, schemaErr := schemaForCommand(cmd, true)
-	if schemaErr != nil {
-		t.Fatal(schemaErr)
-	}
-	property := lookupPathValue(full, "properties.created_after").(map[string]any)
-	if description, _ := property["description"].(string); !strings.Contains(description, queryTimeGuidance) || property["format"] != nil {
-		t.Fatalf("full schema time guidance missing: %v", property)
-	}
-	typed, typedErr := schemaForMCPTool(cmd, app.mcpPolicy(mcpServeOptions(t, "--tools", "all")))
-	if typedErr != nil {
-		t.Fatal(typedErr)
-	}
-	if format := lookupPathValue(typed, "properties.created_after.format"); format != nil {
-		t.Fatalf("typed relative query format=%v", format)
-	}
-
 	catalog := commandDocument(cmd, cmd.Name)
 	for _, raw := range catalog["arguments"].([]any) {
 		argument := raw.(map[string]any)

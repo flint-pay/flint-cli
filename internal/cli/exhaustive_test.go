@@ -242,7 +242,7 @@ func TestEveryGeneratedCommandSchemaCompiles(t *testing.T) {
 				t.Parallel()
 				workers <- struct{}{}
 				defer func() { <-workers }()
-				schema, cliErr := schemaForCommand(command, input)
+				schema, cliErr := commandSchema(command, input)
 				if cliErr != nil {
 					t.Fatal(cliErr)
 				}
@@ -329,114 +329,6 @@ func TestEveryParserFlagHasPositiveCase(t *testing.T) {
 		if !globalFlags[flag] {
 			t.Errorf("positive test case references unregistered flag --%s", flag)
 		}
-	}
-}
-
-func TestEveryAdvertisedExecutionControlIsAcceptedByItsCommand(t *testing.T) {
-	registry := NewRegistry()
-	for _, command := range registry.Commands {
-		command := command
-		t.Run(command.CanonicalName, func(t *testing.T) {
-			schema, cliErr := schemaForCommand(command, true)
-			if cliErr != nil {
-				t.Fatal(cliErr)
-			}
-			properties, _ := schema["properties"].(map[string]any)
-			flint, _ := properties["_flint"].(map[string]any)
-			controls, _ := flint["properties"].(map[string]any)
-			if len(controls) == 0 {
-				if !mcpCommandExposed(command) {
-					return // Not an MCP tool, and no control applies to it.
-				}
-				t.Fatal("input schema has no _flint execution controls")
-			}
-			for control := range controls {
-				control := control
-				t.Run(control, func(t *testing.T) {
-					argv := minimalInvocation(t, command)
-					if command.CanonicalName == "api" && control == "preview" {
-						argv[1] = "delete"
-						argv[2] = "/v1/webhook-endpoints/whep_test"
-					}
-					switch control {
-					case "all":
-						argv = append(argv, "--all=false")
-					case "color":
-						argv = append(argv, "--color", "never")
-					case "confirm":
-						if command.CanonicalName == "history" {
-							argv = append(argv, "--clear")
-						}
-						argv = append(argv, "--confirm=false")
-					case "debug":
-						argv = append(argv, "--debug=false")
-					case "dry_run":
-						argv = append(argv, "--dry-run", "client")
-					case "expand":
-						values, err := expansionValues(command.OperationID)
-						if err != nil || len(values) == 0 {
-							t.Fatalf("advertised expansion has no value: %v, %#v", err, values)
-						}
-						argv = append(argv, "--expand", values[0])
-					case "field":
-						argv = append(argv, "--field", "data")
-					case "for":
-						if command.Supports.WaitFor {
-							argv = append(argv, "--wait-for", "status=succeeded")
-						}
-						argv = append(argv, "--for", "1s")
-					case "idempotency_key":
-						argv = append(argv, "--idempotency-key", "idem_test")
-					case "jq":
-						argv = append(argv, "--jq", ".")
-					case "live":
-						argv = append(argv, "--live=false")
-					case "max_events":
-						argv = append(argv, "--max-events", "1")
-					case "merchant":
-						argv = append(argv, "--merchant", "mer_test")
-					case "open":
-						argv = append(argv, "--open=false")
-					case "page_size":
-						argv = append(argv, "--page-size", "1")
-					case "page_token":
-						argv = append(argv, "--page-token", "page_test")
-					case "paginate":
-						argv = append(argv, "--paginate=false")
-					case "preview":
-						argv = append(argv, "--preview=false")
-					case "profile":
-						argv = append(argv, "--profile", "test")
-					case "progress":
-						if command.Supports.Pagination {
-							argv = append(argv, "--all")
-						} else if command.Supports.WaitFor {
-							argv = append(argv, "--wait-for", "status=succeeded")
-						} else if command.CanonicalName == "api" {
-							// Raw pagination is a read-only capability, unlike
-							// the default raw mutation fixture.
-							argv[1] = "get"
-							argv[2] = "/v1/customers"
-							argv = append(argv, "--paginate")
-						}
-						argv = append(argv, "--progress", "quiet")
-					case "quiet":
-						argv = append(argv, "--quiet=false")
-					case "select":
-						argv = append(argv, "--select", "status")
-					case "timeout":
-						argv = append(argv, "--timeout", "1s")
-					case "wait_for":
-						argv = append(argv, "--wait-for", "status=succeeded")
-					default:
-						t.Fatalf("advertised execution control %q has no parser fixture", control)
-					}
-					if _, _, _, parseErr := parseInvocation(registry, argv); parseErr != nil {
-						t.Fatalf("advertised control %q is rejected for %s: argv=%v error=%v", control, command.CanonicalName, argv, parseErr)
-					}
-				})
-			}
-		})
 	}
 }
 

@@ -10,7 +10,7 @@ import (
 )
 
 func TestMCPDiscoveryBridgeUsesPublicArguments(t *testing.T) {
-	for _, name := range []string{"customers.create", "customers create", "customers_create"} {
+	for _, name := range []string{"customers.create", "customers create"} {
 		t.Run(name, func(t *testing.T) {
 			writes := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -51,6 +51,7 @@ func TestMCPDiscoveryDispatchRefusesBeforeTransport(t *testing.T) {
 		arguments                   map[string]any
 		controls                    map[string]any
 	}{
+		{name: "removed typed name", tool: "flint_write", operation: "customers_create", code: "UNKNOWN_OPERATION"},
 		{name: "wrong tool", tool: "flint_read", operation: "customers.create", code: "wrong_tool"},
 		{name: "read only", tool: "flint_write", operation: "customers.create", code: "read_only_server", opts: []string{"--read-only"}},
 		{name: "buyer credential", tool: "flint_read", operation: "me.get", code: "OPERATION_NOT_AVAILABLE"},
@@ -107,9 +108,9 @@ func TestMCPDiscoveryQueryBridgeAndScopeError(t *testing.T) {
 	}
 }
 
-func TestMCPDiscoveryReadOnlyTypedWriteRefusal(t *testing.T) {
+func TestMCPDiscoveryReadOnlyWriteRefusal(t *testing.T) {
 	app, _, _ := testApp(t, "http://127.0.0.1:1")
-	response := app.handleMCP(jsonRPCRequest{JSONRPC: "2.0", ID: 1, Method: "tools/call", Params: map[string]any{"name": "customers_create", "arguments": map[string]any{"email": "fixture@example.com"}}}, mcpServeOptions(t, "--tools", "customers", "--read-only"))
+	response := app.handleMCP(jsonRPCRequest{JSONRPC: "2.0", ID: 1, Method: "tools/call", Params: map[string]any{"name": "flint_write", "arguments": map[string]any{"operation": "customers.create", "arguments": map[string]any{"email": "fixture@example.com"}}}}, mcpServeOptions(t, "--read-only"))
 	result, ok := response["result"].(map[string]any)
 	if !ok || result["isError"] != true || !strings.Contains(mcpResultText(result), "read_only_server") {
 		t.Fatalf("response=%v", response)

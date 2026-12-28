@@ -30,7 +30,7 @@ func TestVerifiedMCPProcessHelper(t *testing.T) {
 	a.ConfigDir = os.Getenv("FLINT_TEST_MCP_CONFIG_DIR")
 	a.WorkingDir = a.ConfigDir
 	a.Context = ctx
-	os.Exit(a.Run([]string{"mcp", "serve", "--tools", "all", "--no-input"}))
+	os.Exit(a.Run([]string{"mcp", "serve", "--no-input"}))
 }
 
 func TestVerifiedMCPProcessShutdown(t *testing.T) {
@@ -95,7 +95,7 @@ func TestVerifiedMCPProcessShutdown(t *testing.T) {
 				for _, request := range []map[string]any{
 					{"jsonrpc": "2.0", "method": "notifications/initialized"},
 					{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": map[string]any{
-						"name": "listen", "arguments": map[string]any{"max_seconds": 120},
+						"name": "flint_write", "arguments": map[string]any{"operation": "listen", "arguments": map[string]any{"max_seconds": 120}},
 					}},
 				} {
 					if err := encoder.Encode(request); err != nil {

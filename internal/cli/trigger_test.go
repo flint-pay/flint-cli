@@ -96,7 +96,7 @@ func TestTriggerRecipesMatchEmbeddedSpec(t *testing.T) {
 					if !outputSchemaDeclaresPath(command, strings.TrimPrefix(strings.TrimPrefix(path, "data."), "0.")) {
 						t.Errorf("%s condition %s not in schema", step.Name, path)
 					}
-					schema, _ := schemaForCommand(command, false)
+					schema, _ := commandSchema(command, false)
 					defs, _ := schema["$defs"].(map[string]any)
 					if !strings.HasPrefix(path, "data.") {
 						path = "data." + path

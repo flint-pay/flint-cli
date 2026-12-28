@@ -596,17 +596,9 @@ func (a *App) localSchema(cmd *Command, opts Options) int {
 	case "schema.events":
 		var e *CLIError
 		if len(opts.Positionals) == 0 {
-			var catalog map[string]any
-			catalog, e = mcpEventList()
-			if e == nil {
-				catalog["data"].(map[string]any)["next"] = "Run flint schema events <type-or-prefix> for payload schemas, for example flint schema events payment_intent."
-			}
-			value = catalog
+			value, e = eventList()
 		} else {
-			value, e = mcpEventSchemas(opts.Positionals[0])
-			if e != nil {
-				e.Message = strings.ReplaceAll(e.Message, "Call schema_events without event_type to list event types.", "Run flint schema events to list event types.")
-			}
+			value, e = eventSchemas(opts.Positionals[0])
 		}
 		if e != nil {
 			return a.fail(e, opts)
@@ -642,7 +634,7 @@ func (a *App) localSchema(cmd *Command, opts Options) int {
 				value, e = requestBodySchema(target)
 			}
 		default:
-			value, e = schemaForCommand(target, false)
+			value, e = commandSchema(target, false)
 		}
 		if e != nil {
 			return a.fail(e, opts)

@@ -127,7 +127,7 @@ func TestCustomerAccountJSONInputPreservesSparseUpdates(t *testing.T) {
 func TestGiftCardChallengeAndAccountOutputSchemaBoundaries(t *testing.T) {
 	registry := NewRegistry()
 	checkout, _ := registry.ByName("checkout-sessions.get")
-	checkoutSchema, schemaErr := schemaForCommand(checkout, false)
+	checkoutSchema, schemaErr := commandSchema(checkout, false)
 	if schemaErr != nil {
 		t.Fatal(schemaErr)
 	}
@@ -139,7 +139,7 @@ func TestGiftCardChallengeAndAccountOutputSchemaBoundaries(t *testing.T) {
 		[]any{nil, map[string]any{}, map[string]any{"url": true}, map[string]any{"url": "https://example.com", "extra": true}})
 
 	settings, _ := registry.ByName("settings.get")
-	settingsSchema, schemaErr := schemaForCommand(settings, false)
+	settingsSchema, schemaErr := commandSchema(settings, false)
 	if schemaErr != nil {
 		t.Fatal(schemaErr)
 	}

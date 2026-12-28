@@ -259,9 +259,6 @@ func mcpDiscoveryTools(policy mcpPolicy, version string) []map[string]any {
 		if name == "flint_write" && policy.readOnly {
 			continue
 		}
-		if !policy.defaultToolSet() && (name == "flint_read" || name == "flint_write") {
-			continue
-		}
 		if policy.credential.Partner && (name == "flint_read" || name == "flint_write") {
 			properties := tool["inputSchema"].(map[string]any)["properties"].(map[string]any)
 			properties["merchant"] = map[string]any{"type": "string", "pattern": "^mer_", "description": "Connected merchant to target. Cannot replace a merchant pinned in the server configuration."}
@@ -286,56 +283,6 @@ func (a *App) mcpOperationIndex(policy mcpPolicy) (*opindex.Index, error) {
 		return policy.index, nil
 	}
 	return a.operationIndex()
-}
-
-func (a *App) mcpAdvertisedTools(policy mcpPolicy, version string) ([]map[string]any, *CLIError) {
-	tools := mcpDiscoveryTools(policy, version)
-	if policy.defaultToolSet() {
-		return tools, nil
-	}
-	index, err := a.mcpOperationIndex(policy)
-	if err != nil {
-		return nil, mcpDiscoverySnapshotError(err)
-	}
-	policy.index = index
-	for _, cmd := range a.mcpTools(policy) {
-		schema, e := schemaForMCPTool(cmd, policy)
-		if e != nil {
-			return nil, e
-		}
-		entry, _ := index.Lookup(cmd.CanonicalName)
-		meta := map[string]any{"com.withflintpay/operation": entry.ID}
-		if entry.Sensitive {
-			meta["com.withflintpay/sensitive"] = true
-		}
-		description := mcpTypedDescription(cmd, entry)
-		tool := map[string]any{"name": mcpToolName(entry.ID), "description": description, "inputSchema": schema, "_meta": meta}
-		if version >= "2025-06-18" {
-			tool["title"] = entry.Title
-		}
-		if version >= "2025-03-26" {
-			hints := mcpToolAnnotations(cmd)
-			if version < "2025-06-18" {
-				hints["title"] = entry.Title
-			}
-			hints["readOnlyHint"] = entry.Kind == "read"
-			hints["destructiveHint"] = entry.Kind == "write" && entry.Irreversible
-			hints["idempotentHint"] = entry.Kind == "read" || entry.Method == "PUT" || entry.Method == "DELETE" || entry.Idempotency == "required"
-			// Omit protocol defaults and the title already present on modern tools.
-			// Keep destructiveHint explicit for every operation.
-			for _, name := range []string{"readOnlyHint", "idempotentHint"} {
-				if hints[name] == false {
-					delete(hints, name)
-				}
-			}
-			if hints["openWorldHint"] == true {
-				delete(hints, "openWorldHint")
-			}
-			tool["annotations"] = hints
-		}
-		tools = append(tools, tool)
-	}
-	return tools, nil
 }
 
 func mcpDiscoverySnapshotError(err error) *CLIError {
@@ -363,10 +310,8 @@ func (a *App) mcpResolveOperation(name string, policy mcpPolicy) (*Command, opin
 		e.Details = map[string]any{"reason": reason, "operation": entry.ID}
 		return nil, entry, e
 	}
-	for _, cmd := range a.mcpAllTools() {
-		if cmd.CanonicalName == entry.ID {
-			return cmd, entry, nil
-		}
+	if cmd, ok := a.mcpCommand(entry.ID); ok {
+		return cmd, entry, nil
 	}
 	return nil, entry, usageError("OPERATION_NOT_AVAILABLE", "This operation is unavailable on this server.", "operation")
 }
@@ -582,6 +527,9 @@ func (a *App) mcpDescribe(args map[string]any, policy mcpPolicy, index *opindex.
 		props, _ := schema["properties"].(map[string]any)
 		props = maps.Clone(props)
 		schema["properties"] = props
+		if entry.ID == "init" {
+			delete(props, "force")
+		}
 		if cmd.Stream || entry.ID == "trigger" {
 			maximum := 120
 			if entry.ID == "trigger" {
@@ -736,7 +684,7 @@ func (a *App) mcpDiscoveryHelp(topic string, opts Options, policy mcpPolicy, ind
 	}
 	results := []map[string]any{}
 	for _, entry := range index.Entries {
-		if entry.Type == "operation" && mcpPrefixMatches(topic, entry.ID) && policy.exposureReason(entry) == "" {
+		if entry.Type == "operation" && strings.HasPrefix(entry.ID, topic+".") && policy.exposureReason(entry) == "" {
 			results = append(results, mcpDiscoverySummary(entry, index, scopes, known))
 		}
 	}
@@ -754,50 +702,4 @@ func mcpDiscoveryConfirmation(result map[string]any, entry opindex.Entry) {
 	} else if entry.ConfirmRequired() {
 		result["confirm"] = true
 	}
-}
-
-// The title is sent separately. Keep only substantive operation prose here;
-// common pagination, money, and execution guidance belongs in instructions.
-func mcpTypedDescription(cmd *Command, entry opindex.Entry) string {
-	text := entry.Description
-	if operation, ok := openAPIOperationByID(cmd.OperationID); ok {
-		text = operation.Description
-	}
-	if local, ok := mcpLocalTools[cmd.CanonicalName]; ok {
-		text = local.description
-	}
-	parts := []string{}
-	if description := licenseKeyMCPDescription(cmd.OperationID); description != "" {
-		parts = append(parts, description)
-	} else {
-		for _, sentence := range strings.Split(strings.Join(strings.Fields(text), " "), ". ") {
-			sentence = strings.TrimSpace(sentence)
-			if sentence == "" || mcpDescriptionKey(sentence) == mcpDescriptionKey(entry.Title) || strings.Contains(sentence, "--") {
-				continue
-			}
-			parts = append(parts, strings.TrimRight(sentence, ".")+".")
-			break
-		}
-	}
-	if entry.OperationID == "createInvoice" {
-		parts = append(parts, mcpInvoiceConfirmationCondition)
-	}
-	for _, requirement := range []struct {
-		needed bool
-		text   string
-	}{{entry.ConfirmRequired() && entry.OperationID != "createInvoice", "Needs confirm: true."}, {entry.Idempotency == "required", "Needs idempotency_key."}} {
-		if requirement.needed && !strings.Contains(strings.Join(parts, " "), requirement.text) {
-			parts = append(parts, requirement.text)
-		}
-	}
-	return strings.Join(parts, " ")
-}
-
-func mcpDescriptionKey(text string) string {
-	return strings.Map(func(r rune) rune {
-		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
-			return r
-		}
-		return -1
-	}, strings.ToLower(text))
 }
