@@ -250,7 +250,7 @@ func (d *commandDescription) describeSafety(cmd *Command) {
 	d.Scope = commandScopeRequirement(cmd)
 	d.Idempotency = commandIdempotencyClass(cmd)
 	if cmd.AuthRequired && d.Environment != EnvironmentAffinityNeutral && d.RequiredMode != "test" && !(cmd.Local && cmd.OperationID == "") {
-		d.LiveRule = "Pass --live with a live credential unless using an already selected live context."
+		d.LiveRule = "Pass --live on every live request and whenever Flint can't verify the token's environment."
 	}
 	d.applyExecutionExceptions(cmd)
 	switch d.Idempotency {
@@ -312,6 +312,8 @@ func (d *commandDescription) applyExecutionExceptions(cmd *Command) {
 	case "auth.logout":
 		d.ConfirmWhen = "Before revoking the session and deleting the active profile."
 		d.Irreversible = true
+	case "init", "auth.token", "auth.import":
+		d.LiveRule = "Pass --live when using a live credential."
 	case "auth.login", "auth.reauth":
 		d.LiveRule = "Pass --live to request live access."
 	case "context.switch":
@@ -319,7 +321,7 @@ func (d *commandDescription) applyExecutionExceptions(cmd *Command) {
 	case "mcp.serve":
 		d.Idempotency = "internal"
 		d.IdempotencyRule = "The operation and tool call decide the key rule."
-		d.KeyFlags = append(d.KeyFlags, "--read-only", "--allow-live", "--allow-destructive", "--tools")
+		d.KeyFlags = append(d.KeyFlags, "--read-only", "--allow-live", "--allow-destructive")
 	case "signup":
 		d.Idempotency = "internal"
 		d.IdempotencyRule = "Flint supplies keys for signup writes."
@@ -386,6 +388,7 @@ func (d *commandDescription) rawExample(op openAPIOperation, props map[string]an
 	}
 	if len(d.RequiredEnv) > 0 && slices.Contains(d.RequiredEnv, "FLINT_ACCESS_TOKEN") {
 		parts = append([]string{"FLINT_ACCESS_TOKEN=replace-with-session-token"}, parts...)
+		parts = append(parts, "--live")
 	}
 	d.Example = strings.Join(parts, " ")
 	return nil

@@ -14,8 +14,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -623,9 +623,8 @@ func TestHistoryRecordingIsDeterministicAndDeduplicated(t *testing.T) {
 	if err := app.recordHistory(value, "payment-intents.get", scope); err != nil {
 		t.Fatal(err)
 	}
-	resolved, resolveErr := app.resolveHistoryRef("@last.pi", "", scope)
-	if resolveErr != nil || resolved != "pi_z" {
-		t.Fatalf("primary history reference = %q, %v", resolved, resolveErr)
+	if history, err := app.loadHistory(); err != nil || len(history.Entries) != 2 || history.Entries[0].ID != "pi_z" {
+		t.Fatalf("history = %v, %v", history, err)
 	}
 	instant = instant.Add(time.Minute)
 	if err := app.recordHistory(map[string]any{"data": map[string]any{"id": "pi_a"}}, "payment-intents.get", scope); err != nil {
@@ -651,11 +650,9 @@ func TestWebhookDeliveryHistoryUsesExactSandboxScope(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	if resolved, resolveErr := app.resolveHistoryRef("@last.wdel", "", first); resolveErr != nil || resolved != "wdel_123" {
-		t.Fatalf("delivery history reference = %q, %v", resolved, resolveErr)
-	}
-	if resolved, resolveErr := app.resolveHistoryRef("@last", "wdel_", second); resolveErr == nil || resolved != "" {
-		t.Fatalf("cross-sandbox history reference = %q, %v", resolved, resolveErr)
+	history, err := app.loadHistory()
+	if err != nil || len(history.Entries) != 1 || history.Entries[0].ID != "wdel_123" || !historyEntryMatchesScope(history.Entries[0], first) || historyEntryMatchesScope(history.Entries[0], second) {
+		t.Fatalf("history = %v, %v", history, err)
 	}
 }
 
@@ -804,7 +801,7 @@ func TestMCPFlagsSerializeBooleansAndInheritServerContext(t *testing.T) {
 func TestMCPOutputTransformsReturnRawJSONValues(t *testing.T) {
 	app, _, _ := testApp(t, "")
 	cmd := mustMCPTool(t, app, "version")
-	result := app.runMCPTool(context.Background(), cmd, map[string]any{"_flint": map[string]any{"field": "cli_version"}}, mcpAllToolsOptions(t), mcpPolicy{allTools: true}, true)
+	result := app.runMCPTool(context.Background(), cmd, map[string]any{"_flint": map[string]any{"field": "cli_version"}}, mcpServeOptions(t), mcpPolicy{}, true)
 	if result["isError"] == true {
 		t.Fatalf("transform failed: %#v", result)
 	}
@@ -815,7 +812,7 @@ func TestMCPOutputTransformsReturnRawJSONValues(t *testing.T) {
 	if len(content) != 1 || content[0]["text"] != `"test"` {
 		t.Fatalf("scalar JSON result: %#v", content)
 	}
-	malformed := app.handleMCP(jsonRPCRequest{JSONRPC: "2.0", ID: 2, Method: "tools/call", Params: map[string]any{"name": "version", "arguments": map[string]any{"select": []any{true}}}}, mcpAllToolsOptions(t))
+	malformed := app.handleMCP(jsonRPCRequest{JSONRPC: "2.0", ID: 2, Method: "tools/call", Params: map[string]any{"name": "flint_read", "arguments": map[string]any{"operation": "version", "select": []any{true}}}}, mcpServeOptions(t))
 	malformedResult := malformed["result"].(map[string]any)
 	if malformedResult["isError"] != true || strings.Contains(fmt.Sprint(malformedResult), "structuredContent") {
 		t.Fatalf("malformed transform accepted: %#v", malformedResult)
@@ -850,10 +847,12 @@ func TestBoundedListenReportsOutputWriteFailure(t *testing.T) {
 }
 
 func TestSignupTransportTimeoutDoesNotIncludeHumanInputDelay(t *testing.T) {
-	var requests atomic.Int64
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		requests.Add(1)
+	requests := 0
+	app, stdout, stderr := signupFlowApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if err := r.Context().Err(); err != nil {
+			t.Fatalf("expired request to %s: %v", r.URL.Path, err)
+		}
+		requests++
 		switch r.URL.Path {
 		case "/v1/onboarding/start":
 			fmt.Fprint(w, `{"data":{"verification_token":"devver_123"}}`)
@@ -871,17 +870,16 @@ func TestSignupTransportTimeoutDoesNotIncludeHumanInputDelay(t *testing.T) {
 		default:
 			http.NotFound(w, r)
 		}
-	}))
-	defer server.Close()
-
-	app, stdout, stderr := testApp(t, server.URL)
-	t.Setenv("FLINT_API_KEY", "")
-	app.IsTTY = func() bool { return true }
-	app.Stdin = &delayedReader{delay: 40 * time.Millisecond, reader: strings.NewReader("482193\n")}
-	exit := app.Run([]string{"signup", "--email", "dev@example.com", "--first-name", "Ada", "--last-name", "Lovelace", "--timeout", "20ms", "--output", "human"})
-	if exit != ExitOK || requests.Load() != 5 || !strings.Contains(stdout.String(), "Your sandbox is ready for test payments.") {
-		t.Fatalf("exit=%d requests=%d stdout=%s stderr=%s", exit, requests.Load(), stdout, stderr)
-	}
+	})
+	synctest.Test(t, func(t *testing.T) {
+		started := time.Now()
+		app.IsTTY = func() bool { return true }
+		app.Stdin = &delayedReader{delay: 40 * time.Millisecond, reader: strings.NewReader("482193\n")}
+		exit := app.Run([]string{"signup", "--email", "dev@example.com", "--first-name", "Ada", "--last-name", "Lovelace", "--timeout", "20ms", "--output", "human"})
+		if time.Since(started) != 40*time.Millisecond || exit != ExitOK || requests != 5 || !strings.Contains(stdout.String(), "Your sandbox is ready for test payments.") {
+			t.Fatalf("exit=%d requests=%d stdout=%s stderr=%s", exit, requests, stdout, stderr)
+		}
+	})
 }
 
 func TestSignupHumanActionBeforeInitialKeyFailsWithActionableState(t *testing.T) {
@@ -1024,7 +1022,7 @@ func TestMCPRejectsMalformedToolCallsAsProtocolErrors(t *testing.T) {
 		{JSONRPC: "2.0", ID: 2, Method: "tools/call", Params: map[string]any{"name": "missing"}},
 		{JSONRPC: "2.0", ID: 3, Method: "tools/call", Params: map[string]any{"name": "version", "arguments": "invalid"}},
 	} {
-		response := app.handleMCP(req, mcpAllToolsOptions(t))
+		response := app.handleMCP(req, mcpServeOptions(t))
 		if code, _ := lookupPath(response, "error.code"); code != -32602 {
 			t.Fatalf("response = %#v", response)
 		}
@@ -1033,7 +1031,7 @@ func TestMCPRejectsMalformedToolCallsAsProtocolErrors(t *testing.T) {
 
 func TestMCPOlderProtocolOmitsNewStructuredOutputFields(t *testing.T) {
 	app, _, _ := testApp(t, "")
-	listed := app.handleMCPVersion(jsonRPCRequest{JSONRPC: "2.0", ID: 1, Method: "tools/list"}, mcpAllToolsOptions(t), "2025-03-26")
+	listed := app.handleMCPVersion(jsonRPCRequest{JSONRPC: "2.0", ID: 1, Method: "tools/list"}, mcpServeOptions(t), "2025-03-26")
 	tools, ok := listed["result"].(map[string]any)["tools"].([]map[string]any)
 	if !ok || len(tools) == 0 {
 		t.Fatalf("tools/list response = %#v", listed)
@@ -1041,7 +1039,7 @@ func TestMCPOlderProtocolOmitsNewStructuredOutputFields(t *testing.T) {
 	if _, exists := tools[0]["outputSchema"]; exists {
 		t.Fatalf("2025-03-26 tool unexpectedly includes outputSchema: %#v", tools[0])
 	}
-	called := app.handleMCPVersion(jsonRPCRequest{JSONRPC: "2.0", ID: 2, Method: "tools/call", Params: map[string]any{"name": "version", "arguments": map[string]any{}}}, mcpAllToolsOptions(t), "2025-03-26")
+	called := app.handleMCPVersion(jsonRPCRequest{JSONRPC: "2.0", ID: 2, Method: "tools/call", Params: map[string]any{"name": "flint_read", "arguments": map[string]any{"operation": "version"}}}, mcpServeOptions(t), "2025-03-26")
 	if _, exists := called["result"].(map[string]any)["structuredContent"]; exists {
 		t.Fatalf("2025-03-26 result unexpectedly includes structuredContent: %#v", called)
 	}

@@ -10,8 +10,6 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
-
-	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 func TestRequiredIdempotencyKeyFailsBeforeAnyRequest(t *testing.T) {
@@ -95,7 +93,12 @@ func TestPreparedRequestIdempotencyClasses(t *testing.T) {
 	}
 }
 
-func TestEveryMCPToolRequiresOnlyItsContractKey(t *testing.T) {
+func TestEveryMCPOperationRequiresOnlyItsContractKey(t *testing.T) {
+	app := discoveryFixture(t)
+	index, err := app.operationIndex()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, cmd := range NewRegistry().Commands {
 		if cmd.Local || cmd.CanonicalName == "api" {
 			continue
@@ -108,47 +111,19 @@ func TestEveryMCPToolRequiresOnlyItsContractKey(t *testing.T) {
 					required = true
 				}
 			}
-			schema, err := schemaForMCPTool(cmd, mcpPolicy{})
-			if err != nil {
-				t.Fatal(err)
+			entry, ok := index.Lookup(cmd.CanonicalName)
+			if !ok {
+				t.Fatalf("missing operation %s", cmd.CanonicalName)
 			}
-			schema = deepCopyMap(schema)
-			// Check execution controls independently of each operation's request body.
-			delete(schema, "allOf")
-			delete(schema, "oneOf")
-			delete(schema, "anyOf")
-			props := schema["properties"].(map[string]any)
-			controls, _ := props["idempotency_key"].(map[string]any)
-			rootRequired := []any{}
-			if required {
-				rootRequired = append(rootRequired, "idempotency_key")
-			}
-			requiredNames := mcpStrings(schema["required"])
-			found := false
-			for _, name := range requiredNames {
-				found = found || name == "idempotency_key"
-			}
-			if found != required {
-				t.Fatalf("root required=%v, required key=%v", requiredNames, required)
-			}
-			schema = map[string]any{"type": "object", "required": rootRequired, "properties": map[string]any{"idempotency_key": controls}}
-			compiler := jsonschema.NewCompiler()
-			if err := compiler.AddResource("https://test.invalid/schema", schema); err != nil {
-				t.Fatal(err)
-			}
-			compiled, compileErr := compiler.Compile("https://test.invalid/schema")
-			if compileErr != nil {
-				t.Fatal(compileErr)
-			}
-			if validationErr := compiled.Validate(map[string]any{}); (validationErr != nil) != required {
-				t.Fatalf("missing key: required=%v error=%v", required, validationErr)
-			}
-			if required && compiled.Validate(map[string]any{"idempotency_key": ""}) == nil {
-				t.Fatal("accepted an empty required key")
+			if problems := mcpControlProblems(cmd, entry, nil, mcpPolicy{}); (len(problems) > 0) != required {
+				t.Fatalf("required=%v missing key: %v", required, problems)
 			}
 			if required {
-				if validationErr := compiled.Validate(map[string]any{"idempotency_key": "saved-action-1"}); validationErr != nil {
-					t.Fatal(validationErr)
+				if problems := mcpControlProblems(cmd, entry, map[string]any{"idempotency_key": ""}, mcpPolicy{}); len(problems) == 0 {
+					t.Fatal("accepted empty key")
+				}
+				if problems := mcpControlProblems(cmd, entry, map[string]any{"idempotency_key": "saved-action-1"}, mcpPolicy{}); len(problems) > 0 {
+					t.Fatal(problems)
 				}
 			}
 		})

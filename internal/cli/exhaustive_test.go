@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -71,7 +70,7 @@ func TestEveryRegisteredCommandAcceptsEveryDeclaredArgument(t *testing.T) {
 	}
 }
 
-func TestEveryResourceIDArgumentDeclaresHistoryReference(t *testing.T) {
+func TestResourceIDArgumentPrefixes(t *testing.T) {
 	resourcePrefixesByName := map[string]string{
 		"checkout_session_customer_verification_id": "cscv_",
 
@@ -135,142 +134,13 @@ func TestEveryResourceIDArgumentDeclaresHistoryReference(t *testing.T) {
 			if argument.Name == "resource_id" {
 				isResourceID = true
 			}
-			resourceShaped := strings.HasSuffix(argument.Name, "_id") ||
-				strings.HasSuffix(argument.BodyPath, "_id") ||
-				strings.HasSuffix(argument.Query, "_id")
-			if resourceShaped && argument.Name != "request_id" && argument.Name != "related_request_id" &&
-				argument.Name != "external_event_id" && argument.Name != "context_id" &&
-				argument.Name != "external_reference_id" && !isResourceID {
-				if isPublicResourceID(argument.Name) && !argument.AcceptsHistoryRef {
-					t.Errorf("%s %s does not accept resource history references", command.CanonicalName, argument.Name)
-				}
-				continue
-			}
 			if !isResourceID {
 				continue
-			}
-			if !argument.AcceptsHistoryRef {
-				t.Errorf("%s %s does not declare accepts_history_ref", command.CanonicalName, argument.Name)
 			}
 			if argument.IDPrefix != wantPrefix {
 				t.Errorf("%s %s id_prefix = %q, want %q", command.CanonicalName, argument.Name, argument.IDPrefix, wantPrefix)
 			}
 		}
-	}
-}
-
-func TestEveryResourcePrefixHasAHistoryQualifier(t *testing.T) {
-	for prefix := range resourcePrefixes {
-		if qualifier := historyQualifierForPrefix(prefix); qualifier == "" {
-			t.Errorf("resource prefix %q has no @last qualifier", prefix)
-		}
-	}
-}
-
-func TestEveryHistoryReferenceArgumentResolvesAndMissingFails(t *testing.T) {
-	template := New(BuildInfo{Version: "test", APIVersion: "2026-02-01", SchemaHash: "test"})
-	template.Registry.ensureAPICommands()
-	resolved := ResolvedConfig{ProfileName: "default", Environment: "sandbox"}
-	for _, command := range template.Registry.Commands {
-		for _, argument := range command.Arguments {
-			if argument.ArrayEdit != "" {
-				continue
-			}
-			if !argument.AcceptsHistoryRef {
-				continue
-			}
-			qualifier := historyQualifierForPrefix(argument.IDPrefix)
-			if argument.IDPrefix != "" && qualifier == "" {
-				t.Errorf("%s %s prefix %q has no history qualifier", command.CanonicalName, argument.Name, argument.IDPrefix)
-				continue
-			}
-			references := []string{"@last"}
-			historyID := argument.IDPrefix + "history"
-			if argument.IDPrefix == "" {
-				qualifier = "pi"
-				historyID = "pi_history"
-				references = nil
-			}
-			references = append(references, "@last."+qualifier)
-
-			for _, reference := range references {
-				name := command.CanonicalName + "/" + argument.Name + "/" + strings.TrimPrefix(reference, "@last")
-				t.Run(name, func(t *testing.T) {
-					app, _, _ := testAppFromTemplate(t, "", template)
-					if err := app.saveHistory(History{Entries: []HistoryEntry{{
-						ID:           historyID,
-						ResourceType: resourceTypeForPrefix(argument.IDPrefix),
-						Command:      "test",
-						Profile:      resolved.ProfileName,
-						Environment:  resolved.Environment,
-						CreatedAt:    time.Now(),
-					}}}); err != nil {
-						t.Fatal(err)
-					}
-
-					options := historyReferenceOptions(t, template.Registry, command, argument, reference)
-					historyCommand := command
-					if generatedBodyArgument(argument) {
-						// Isolate history resolution from variant and dependent-field validation.
-						// Schema-valid generated flags are exercised by the round-trip matrix.
-						copy := *command
-						copy.OperationID = ""
-						historyCommand = &copy
-					}
-					request, cliErr := app.prepareRequest(context.Background(), historyCommand, options, resolved, "flint_test_test", "")
-					if cliErr != nil {
-						t.Fatalf("prepareRequest(%s): %v", reference, cliErr)
-					}
-					serialized := request.Path + string(request.Body)
-					if command.CanonicalName == "listen" && argument.Name == "webhook_endpoint_id" {
-						serialized += strings.Join(options.Raw["webhook-endpoint-id"], "")
-					}
-					if !strings.Contains(serialized, historyID) {
-						t.Errorf("prepared request does not contain resolved ID %q: %s", historyID, serialized)
-					}
-					if strings.Contains(serialized, "@last") {
-						t.Errorf("prepared request leaked history reference: %s", serialized)
-					}
-
-					emptyApp, _, _ := testAppFromTemplate(t, "", template)
-					missingOptions := historyReferenceOptions(t, template.Registry, command, argument, reference)
-					_, missingErr := emptyApp.prepareRequest(context.Background(), historyCommand, missingOptions, resolved, "flint_test_test", "")
-					if missingErr == nil || missingErr.Code != "HISTORY_REFERENCE_NOT_FOUND" || missingErr.ExitCode != ExitUsage {
-						t.Fatalf("missing history error = %#v, want HISTORY_REFERENCE_NOT_FOUND exit %d", missingErr, ExitUsage)
-					}
-				})
-			}
-		}
-	}
-}
-
-func TestOrderPaymentHistoryMapKeyResolves(t *testing.T) {
-	command, ok := NewRegistry().ByName("orders.pay")
-	if !ok {
-		t.Fatal("orders.pay command is missing")
-	}
-	resolved := ResolvedConfig{ProfileName: "default", Environment: "sandbox"}
-	app, _, _ := testApp(t, "")
-	if err := app.saveHistory(History{Entries: []HistoryEntry{{
-		ID: "pi_history", ResourceType: "payment_intent", Command: "test",
-		Profile: resolved.ProfileName, Environment: resolved.Environment, CreatedAt: time.Now(),
-	}}}); err != nil {
-		t.Fatal(err)
-	}
-
-	_, options, _, cliErr := parseInvocation(NewRegistry(), []string{
-		"orders", "pay", "--idempotency-key", "saved-test-action-1", "ord_test", "--payment-source-token", "@last.pi=pm_card_visa",
-	})
-	if cliErr != nil {
-		t.Fatal(cliErr)
-	}
-	request, cliErr := app.prepareRequest(context.Background(), command, options, resolved, "flint_test_test", "")
-	if cliErr != nil {
-		t.Fatal(cliErr)
-	}
-	raw := string(request.Body)
-	if !strings.Contains(raw, `"payment_intent_id":"pi_history"`) || strings.Contains(raw, "@last") {
-		t.Fatalf("order payment body did not resolve history map key: %s", raw)
 	}
 }
 
@@ -372,7 +242,7 @@ func TestEveryGeneratedCommandSchemaCompiles(t *testing.T) {
 				t.Parallel()
 				workers <- struct{}{}
 				defer func() { <-workers }()
-				schema, cliErr := schemaForCommand(command, input)
+				schema, cliErr := commandSchema(command, input)
 				if cliErr != nil {
 					t.Fatal(cliErr)
 				}
@@ -459,114 +329,6 @@ func TestEveryParserFlagHasPositiveCase(t *testing.T) {
 		if !globalFlags[flag] {
 			t.Errorf("positive test case references unregistered flag --%s", flag)
 		}
-	}
-}
-
-func TestEveryAdvertisedExecutionControlIsAcceptedByItsCommand(t *testing.T) {
-	registry := NewRegistry()
-	for _, command := range registry.Commands {
-		command := command
-		t.Run(command.CanonicalName, func(t *testing.T) {
-			schema, cliErr := schemaForCommand(command, true)
-			if cliErr != nil {
-				t.Fatal(cliErr)
-			}
-			properties, _ := schema["properties"].(map[string]any)
-			flint, _ := properties["_flint"].(map[string]any)
-			controls, _ := flint["properties"].(map[string]any)
-			if len(controls) == 0 {
-				if !mcpCommandExposed(command) {
-					return // Not an MCP tool, and no control applies to it.
-				}
-				t.Fatal("input schema has no _flint execution controls")
-			}
-			for control := range controls {
-				control := control
-				t.Run(control, func(t *testing.T) {
-					argv := minimalInvocation(t, command)
-					if command.CanonicalName == "api" && control == "preview" {
-						argv[1] = "delete"
-						argv[2] = "/v1/webhook-endpoints/whep_test"
-					}
-					switch control {
-					case "all":
-						argv = append(argv, "--all=false")
-					case "color":
-						argv = append(argv, "--color", "never")
-					case "confirm":
-						if command.CanonicalName == "history" {
-							argv = append(argv, "--clear")
-						}
-						argv = append(argv, "--confirm=false")
-					case "debug":
-						argv = append(argv, "--debug=false")
-					case "dry_run":
-						argv = append(argv, "--dry-run", "client")
-					case "expand":
-						values, err := expansionValues(command.OperationID)
-						if err != nil || len(values) == 0 {
-							t.Fatalf("advertised expansion has no value: %v, %#v", err, values)
-						}
-						argv = append(argv, "--expand", values[0])
-					case "field":
-						argv = append(argv, "--field", "data")
-					case "for":
-						if command.Supports.WaitFor {
-							argv = append(argv, "--wait-for", "status=succeeded")
-						}
-						argv = append(argv, "--for", "1s")
-					case "idempotency_key":
-						argv = append(argv, "--idempotency-key", "idem_test")
-					case "jq":
-						argv = append(argv, "--jq", ".")
-					case "live":
-						argv = append(argv, "--live=false")
-					case "max_events":
-						argv = append(argv, "--max-events", "1")
-					case "merchant":
-						argv = append(argv, "--merchant", "mer_test")
-					case "open":
-						argv = append(argv, "--open=false")
-					case "page_size":
-						argv = append(argv, "--page-size", "1")
-					case "page_token":
-						argv = append(argv, "--page-token", "page_test")
-					case "paginate":
-						argv = append(argv, "--paginate=false")
-					case "preview":
-						argv = append(argv, "--preview=false")
-					case "profile":
-						argv = append(argv, "--profile", "test")
-					case "progress":
-						if command.Supports.Pagination {
-							argv = append(argv, "--all")
-						} else if command.Supports.WaitFor {
-							argv = append(argv, "--wait-for", "status=succeeded")
-						} else if command.CanonicalName == "api" {
-							// Raw pagination is a read-only capability, unlike
-							// the default raw mutation fixture.
-							argv[1] = "get"
-							argv[2] = "/v1/customers"
-							argv = append(argv, "--paginate")
-						}
-						argv = append(argv, "--progress", "quiet")
-					case "quiet":
-						argv = append(argv, "--quiet=false")
-					case "select":
-						argv = append(argv, "--select", "status")
-					case "timeout":
-						argv = append(argv, "--timeout", "1s")
-					case "wait_for":
-						argv = append(argv, "--wait-for", "status=succeeded")
-					default:
-						t.Fatalf("advertised execution control %q has no parser fixture", control)
-					}
-					if _, _, _, parseErr := parseInvocation(registry, argv); parseErr != nil {
-						t.Fatalf("advertised control %q is rejected for %s: argv=%v error=%v", control, command.CanonicalName, argv, parseErr)
-					}
-				})
-			}
-		})
 	}
 }
 
@@ -1133,7 +895,7 @@ func TestEveryDestructiveMutationExecutesPreviewWithoutMutation(t *testing.T) {
 			app, stdout, stderr := testAppFromTemplate(t, server.URL, template)
 			useExhaustiveCredential(t, command)
 			argv := append(minimalInvocation(t, command), "--preview", "--output", "json")
-			if environment == "live" {
+			if environment == "live" || exhaustiveSessionCredential(command) != "" {
 				argv = append(argv, "--live")
 			}
 			exit := app.Run(argv)
@@ -1227,7 +989,7 @@ func TestEveryWaitCapableCommandExecutesMatchingWait(t *testing.T) {
 				"--progress", "quiet",
 				"--output", "json",
 			)
-			if environment == "live" {
+			if environment == "live" || exhaustiveSessionCredential(command) != "" {
 				argv = append(argv, "--live")
 			}
 			exit := app.Run(argv)
@@ -1300,7 +1062,7 @@ func TestEveryPaginatedCommandExecutesAllPages(t *testing.T) {
 				"--progress", "quiet",
 				"--output", "json",
 			)
-			if environment == "live" {
+			if environment == "live" || exhaustiveSessionCredential(command) != "" {
 				argv = append(argv, "--live")
 			}
 			exit := app.Run(argv)
@@ -1588,31 +1350,6 @@ func minimalInvocation(t testing.TB, command *Command) []string {
 	return argv
 }
 
-func historyReferenceOptions(t *testing.T, registry *Registry, command *Command, argument Arg, reference string) Options {
-	t.Helper()
-	_, options, _, cliErr := parseInvocation(registry, minimalInvocation(t, command))
-	if cliErr != nil {
-		t.Fatalf("parse minimal %s invocation: %v", command.CanonicalName, cliErr)
-	}
-	if argument.Positional > 0 {
-		options.Positionals[argument.Positional-1] = reference
-	} else {
-		options.Raw[strings.TrimPrefix(argument.Flag, "--")] = []string{reference}
-	}
-	if command.CanonicalName == "payment-intents.create" && argument.Name == "order" {
-		delete(options.Raw, "amount")
-		delete(options.Raw, "currency")
-		delete(options.Raw, "payment-option")
-		delete(options.Raw, "transaction-purpose")
-	}
-	if command.CanonicalName == "payment-intents.confirm" {
-		// A credential flag selects its own credential_type; otherwise confirm
-		// continues with the attached payment source.
-		options.Input = "{}"
-	}
-	return options
-}
-
 func skipExhaustiveUnionFlag(command *Command, argument Arg) bool {
 	switch command.CanonicalName {
 	case "payment-intents.confirm":
@@ -1622,22 +1359,6 @@ func skipExhaustiveUnionFlag(command *Command, argument Arg) bool {
 		return slices.Contains([]string{"order_id", "invoice_id", "invoice_schedule_entry_id", "return_resolution_id", "subscription_plan_id", "type"}, argument.Name)
 	}
 	return false
-}
-
-func historyQualifierForPrefix(prefix string) string {
-	for qualifier, candidate := range historyQualifiers {
-		if candidate == prefix {
-			return qualifier
-		}
-	}
-	return ""
-}
-
-func resourceTypeForPrefix(prefix string) string {
-	if prefix == "" {
-		return "payment_intent"
-	}
-	return resourcePrefixes[prefix]
 }
 
 // Request matrices need a compatible synthetic credential for each route.
@@ -1704,7 +1425,7 @@ func exhaustiveRemoteInvocation(command *Command) []string {
 	if command.Mutation || command.Destructive {
 		argv = append(argv, "--confirm")
 	}
-	if strings.HasPrefix(command.CanonicalName, "sandboxes.") {
+	if strings.HasPrefix(command.CanonicalName, "sandboxes.") || exhaustiveSessionCredential(command) != "" {
 		argv = append(argv, "--live")
 	}
 	return argv

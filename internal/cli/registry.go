@@ -72,8 +72,8 @@ func newRegistryFromSnapshot(includeAPI bool) *Registry {
 		case "organizations", "api-keys", "sandboxes":
 			c.EnvironmentAffinity = EnvironmentAffinityAccount
 		}
-		if c.OperationID == "getAuthContext" {
-			c.EnvironmentAffinity = EnvironmentAffinityAccount
+		if c.CanonicalName == "auth.status" {
+			c.EnvironmentAffinity = EnvironmentAffinityNeutral
 		}
 
 		if operation, ok := registryOperation(c); ok && operation.FlintRouteClass != "" {
@@ -142,10 +142,11 @@ func newRegistryFromSnapshot(includeAPI bool) *Registry {
 		}
 		for _, c := range r.Commands {
 			entry, _ := index.Lookup(c.CanonicalName)
-			if entry.Kind != "write" {
-				continue
-			}
 			for i, example := range c.Examples {
+				if c.AuthRequired && commandAudience(c) == "buyer" && !strings.Contains(example, "--live") {
+					example += " --live"
+					c.Examples[i] = example
+				}
 				environment := "sandbox"
 				if strings.Contains(example, "--live") {
 					environment = "live"
@@ -207,16 +208,12 @@ func (r *Registry) ByPath(path []string) (*Command, bool) {
 
 func pathWithFlint(parts ...string) []string { return append([]string{"flint"}, parts...) }
 func ex(lines ...string) []string            { return lines }
-func pos(name, prefix, description string) Arg {
-	return Arg{Name: name, Type: "string", Required: true, Positional: 1, IDPrefix: prefix, AcceptsHistoryRef: true, Description: description}
-}
 func flag(name, typ, body, query, description string, required bool) Arg {
 	return Arg{Name: name, Flag: "--" + strings.ReplaceAll(name, "_", "-"), Type: typ, BodyPath: body, Query: query, Required: required, Description: description}
 }
 func idFlag(name, prefix, body, query, description string, required bool) Arg {
 	argument := flag(name, "string", body, query, description, required)
 	argument.IDPrefix = prefix
-	argument.AcceptsHistoryRef = true
 	return argument
 }
 

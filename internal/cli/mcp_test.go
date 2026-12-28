@@ -110,8 +110,8 @@ func TestMCPSparseDeliveryConfigurationUpdates(t *testing.T) {
 					arguments["expected_version"] = version
 				}
 				response := app.handleMCP(jsonRPCRequest{JSONRPC: "2.0", ID: 1, Method: "tools/call", Params: map[string]any{
-					"name": mcpToolName(family.command), "arguments": arguments,
-				}}, mcpAllToolsOptions(t))
+					"name": "flint_write", "arguments": map[string]any{"operation": family.command, "arguments": arguments},
+				}}, mcpServeOptions(t))
 				result := response["result"].(map[string]any)
 				raw, err := json.Marshal(result)
 				if err != nil {
@@ -150,11 +150,11 @@ func TestMCPListenRequiresAndCapsStreamBounds(t *testing.T) {
 		wantError string
 	}{
 		{"default bounds", map[string]any{}, ""},
-		{"too many records", map[string]any{"max_events": float64(mcpMaxStreamEvents + 1)}, "maximum"},
-		{"too long", map[string]any{"max_seconds": float64(121)}, "maximum"},
+		{"too many records", map[string]any{"max_events": float64(mcpMaxStreamEvents + 1)}, "max_events"},
+		{"too long", map[string]any{"max_seconds": float64(121)}, "max_seconds"},
 		{"bounded by records", map[string]any{"max_events": float64(10)}, ""},
 		{"bounded by duration", map[string]any{"max_seconds": float64(30)}, ""},
-		{"old private controls", map[string]any{"_flint": map[string]any{"for": "30s"}}, "additional properties"},
+		{"old private controls", map[string]any{"_flint": map[string]any{"for": "30s"}}, "_flint"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			err := validateMCPArguments(listen, test.arguments)
@@ -164,7 +164,7 @@ func TestMCPListenRequiresAndCapsStreamBounds(t *testing.T) {
 				}
 				return
 			}
-			if err == nil || !strings.Contains(err.Error(), test.wantError) {
+			if err == nil || err.Code != "INVALID_REQUEST" || err.Param != test.wantError {
 				t.Fatalf("error=%v want=%s", err, test.wantError)
 			}
 		})
@@ -207,7 +207,7 @@ func TestMCPClientCanCancelInFlightListen(t *testing.T) {
 
 	done := make(chan int, 1)
 	go func() {
-		done <- app.serveMCP(mcpServeOptions(t, "--tools", "listen"))
+		done <- app.serveMCP(mcpServeOptions(t))
 	}()
 	requests := json.NewEncoder(stdinWriter)
 	if err := requests.Encode(jsonRPCRequest{
@@ -230,11 +230,11 @@ func TestMCPClientCanCancelInFlightListen(t *testing.T) {
 		ID:      7,
 		Method:  "tools/call",
 		Params: map[string]any{
-			"name": "listen",
-			"arguments": map[string]any{
+			"name": "flint_write",
+			"arguments": map[string]any{"operation": "listen", "arguments": map[string]any{
 				"forward_to":          "http://127.0.0.1:1/webhooks",
 				"webhook_endpoint_id": "whep_fixture",
-				"max_seconds":         120,
+				"max_seconds":         120},
 			},
 		},
 	}); err != nil {
@@ -310,7 +310,7 @@ func TestMCPListenDurationAndExplicitEventCounts(t *testing.T) {
 				<-r.Context().Done()
 			})
 			app, _, _ := testApp(t, server.URL)
-			result := mcpCall(t, app, mcpAllToolsOptions(t), "listen", map[string]any{"_flint": test.controls})
+			result := mcpCall(t, app, mcpServeOptions(t), "listen", map[string]any{"_flint": test.controls})
 			if test.wantError {
 				if result["isError"] != true || !strings.Contains(mcpResultText(result), "EXPECTED_EVENTS_NOT_RECEIVED") {
 					t.Fatalf("missing expected-count error: %s", mcpResultText(result))

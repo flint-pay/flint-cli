@@ -176,7 +176,6 @@ func TestClientDryRunRetainsConfiguredCredentialErrorsAndGuards(t *testing.T) {
 	}{
 		{name: "unavailable keyring", code: "CREDENTIAL_LOOKUP_FAILED"},
 		{name: "invalid credential", key: "synthetic_invalid", code: "CREDENTIAL_FORMAT_INVALID"},
-		{name: "live acknowledgement", key: "flint_live_synthetic", code: "LIVE_ACKNOWLEDGEMENT_REQUIRED"},
 		{name: "sandbox with live flag", key: "flint_test_synthetic", live: true, code: "CREDENTIAL_MODE_MISMATCH"},
 		{name: "merchant mismatch", key: "flint_test_synthetic", merchant: "mer_other", code: "MERCHANT_GUARD_MISMATCH"},
 		{name: "sandbox mismatch", key: "flint_test_synthetic", sandbox: true, code: "SANDBOX_GUARD_MISMATCH"},

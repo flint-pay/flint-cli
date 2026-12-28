@@ -132,7 +132,7 @@ func TestMCPProtocolProgressTokens(t *testing.T) {
 
 func TestMCPProtocolToolModes(t *testing.T) {
 	app, _, _ := testApp(t, "")
-	for _, flags := range [][]string{nil, {"--tools", "all"}, {"--tools", "customers"}, {"--allow-live"}, {"--allow-live", "--allow-destructive"}} {
+	for _, flags := range [][]string{nil, {"--allow-live"}, {"--allow-live", "--allow-destructive"}} {
 		conn := startMCPTestConn(t, app, mcpServeOptions(t, flags...))
 		conn.initialize(`{}`)
 		conn.send(`{"jsonrpc":"2.0","id":"list","method":"tools/list"}`)

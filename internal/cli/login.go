@@ -121,7 +121,7 @@ func (a *App) localAuthLogin(cmd *Command, opts Options) int {
 					if len(requestedScopes) > 0 {
 						return a.fail(usageError("SCOPES_REQUIRE_REAUTH", "A browser session is already active. Use flint reauth with the requested --scope values, or add --new-session to replace it.", "scope"), opts)
 					}
-					if e := validateResolvedCredentialIntent(envelope.Data, opts, resolved, ""); e != nil {
+					if e := validateResolvedCredentialIntent(envelope.Data, opts, resolved, EnvironmentAffinityNeutral); e != nil {
 						return a.fail(e, opts)
 					}
 					next := "flint context list or flint reauth"
@@ -390,10 +390,11 @@ func (a *App) finishBrowserLogin(ctx context.Context, cmd *Command, opts Options
 	}
 	// Fresh logins default to sandbox. Reauthorization can retain an explicitly
 	// selected live context, but must not silently select a different live one.
+	affinity := EnvironmentAffinityAccount
 	if locked && credential.ContextID == resolved.ContextID {
-		auth.SelectedContext = true
+		affinity = EnvironmentAffinityNeutral
 	}
-	if e = validateResolvedCredentialIntent(auth, opts, resolved, ""); e != nil {
+	if e = validateResolvedCredentialIntent(auth, opts, resolved, affinity); e != nil {
 		return a.fail(a.cleanupOAuth(credential, e), opts)
 	}
 	credential.Auth = auth

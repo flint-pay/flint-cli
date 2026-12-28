@@ -154,19 +154,15 @@ func (a *App) Run(argv []string) int {
 		if e := a.mcpGate.afterAuth(authContext); e != nil {
 			return a.fail(e, opts)
 		}
-		// MCP checks the public per-call acknowledgement itself. Keep the
-		// terminal credential guard aligned with the authenticated environment.
-		opts.Live = normalizeEnvironment(authContext.Environment) == "live"
+		// MCP owns both access and approval. The terminal flag must not
+		// override its per-call decision, including for unverified tokens.
+		opts.Live = normalizeEnvironment(authContext.Environment) != "sandbox"
 	}
 	affinity := effective.EnvironmentAffinity
 	if effective.OperationID == "authorizePartnerInstall" {
 		// The browser entry point is public, but a live authorization still
 		// requires the same explicit acknowledgement as before.
 		affinity = EnvironmentAffinityAccount
-	}
-	// MCP dry runs never send requests and need no live acknowledgement.
-	if a.mcpSkipScopeCheck && opts.DryRunClient() {
-		opts.Live = normalizeEnvironment(authContext.Environment) == "live"
 	}
 	if !(opts.DryRun == "client" && authContext.AuthType == "none") {
 		if e := validateResolvedCredentialIntent(authContext, opts, resolved, affinity); (effective.AuthRequired || optionalAuth(effective) && key != "" || effective.OperationID == "authorizePartnerInstall") && e != nil {
@@ -217,6 +213,23 @@ func (a *App) Run(argv []string) int {
 }
 
 func (o Options) DryRunClient() bool { return o.DryRun == "client" || o.Preview }
+
+// A preview skips the write but may still read an order to resolve a
+// payment intent. Client dry runs always require an explicit mapping.
+func (o Options) requiresResourceAccess() bool {
+	if o.DryRun == "client" {
+		return false
+	}
+	if !o.Preview {
+		return true
+	}
+	for _, value := range o.Raw["payment-source-token"] {
+		if !strings.Contains(value, "=") {
+			return true
+		}
+	}
+	return false
+}
 
 func applyEnvironmentOptions(o *Options) {
 	if len(o.Raw["credential-store"]) == 0 {
@@ -270,19 +283,18 @@ func validateCredentialIntent(authContext AuthContext, opts Options, merchantGua
 }
 
 func validateCredentialIntentForCommand(authContext AuthContext, opts Options, merchantGuard, sandboxGuard string, affinity EnvironmentAffinity) *CLIError {
-	if authContext.SelectedContext && len(opts.Raw["live"]) == 0 && authContext.Environment == "live" {
-		opts.Live = true
-	}
 	env := normalizeEnvironment(authContext.Environment)
+	needsAck := !opts.Live && opts.requiresResourceAccess() && affinity != EnvironmentAffinityNeutral
 	if env == environmentUnverified && authContext.AuthType == "session" {
-		// Guards were rejected before an unverifiable token got this far;
-		// confirmCommand treats sensitive operations as live.
+		if needsAck {
+			return configError("LIVE_ACKNOWLEDGEMENT_REQUIRED", "Flint can't tell whether this token accesses live data. Add --live to acknowledge that it may, even if you expect a sandbox.", nil)
+		}
 		return nil
 	}
 	if env != "sandbox" && env != "live" {
 		return configError("UNKNOWN_CREDENTIAL_ENVIRONMENT", "The credential returned an unknown environment: "+authContext.Environment, nil)
 	}
-	if env == "live" && !opts.Live && affinity != EnvironmentAffinityNeutral {
+	if env == "live" && needsAck {
 		return configError("LIVE_ACKNOWLEDGEMENT_REQUIRED", "This credential is live. Re-run with --live to acknowledge production access.", nil)
 	}
 	if env == "sandbox" && opts.Live {

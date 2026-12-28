@@ -127,7 +127,7 @@ func TestCustomerAccountJSONInputPreservesSparseUpdates(t *testing.T) {
 func TestGiftCardChallengeAndAccountOutputSchemaBoundaries(t *testing.T) {
 	registry := NewRegistry()
 	checkout, _ := registry.ByName("checkout-sessions.get")
-	checkoutSchema, schemaErr := schemaForCommand(checkout, false)
+	checkoutSchema, schemaErr := commandSchema(checkout, false)
 	if schemaErr != nil {
 		t.Fatal(schemaErr)
 	}
@@ -139,7 +139,7 @@ func TestGiftCardChallengeAndAccountOutputSchemaBoundaries(t *testing.T) {
 		[]any{nil, map[string]any{}, map[string]any{"url": true}, map[string]any{"url": "https://example.com", "extra": true}})
 
 	settings, _ := registry.ByName("settings.get")
-	settingsSchema, schemaErr := schemaForCommand(settings, false)
+	settingsSchema, schemaErr := commandSchema(settings, false)
 	if schemaErr != nil {
 		t.Fatal(schemaErr)
 	}
@@ -179,7 +179,7 @@ func TestGiftCardChallengeErrorPreservesRemediation(t *testing.T) {
 			t.Setenv("FLINT_API_KEY", "")
 			t.Setenv("FLINT_ACCESS_TOKEN", "ckat_v1.x")
 			app.Stdin = strings.NewReader(`{"code":"synthetic-code","expected_version":7}`)
-			if exit := app.Run([]string{"orders", "gift-cards", "create", "ord_test", "--input", "-", "--output", "json"}); exit != ExitAPI || stderr.Len() != 0 {
+			if exit := app.Run([]string{"orders", "gift-cards", "create", "ord_test", "--live", "--input", "-", "--output", "json"}); exit != ExitAPI || stderr.Len() != 0 {
 				t.Fatalf("exit=%d stdout=%s stderr=%s", exit, out, stderr)
 			}
 			var output map[string]any

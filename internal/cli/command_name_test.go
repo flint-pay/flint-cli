@@ -207,13 +207,16 @@ func TestRefreshedUnpaginatedListsKeepNames(t *testing.T) {
 func TestCommandNameCollisions(t *testing.T) {
 	for _, commands := range [][]*Command{
 		{{Name: "a.b.list", OperationID: "first"}, {Name: "a.b.list", OperationID: "second"}},
-		{{Name: "a-b.c.get", OperationID: "first"}, {Name: "a.b-c.get", OperationID: "second"}},
 		{{Name: "a.get", OperationID: "first"}, {Name: "a.get.b", OperationID: "second"}},
 	} {
 		err := validateCommandNames(commands)
 		if err == nil || !strings.Contains(err.Error(), "first") || !strings.Contains(err.Error(), "second") {
 			t.Fatalf("collision must name both operations: %v", err)
 		}
+	}
+	// Dots and hyphens are distinct in operation IDs.
+	if err := validateCommandNames([]*Command{{Name: "a-b.c.get", OperationID: "first"}, {Name: "a.b-c.get", OperationID: "second"}}); err != nil {
+		t.Fatal(err)
 	}
 	if err := validateCommandNames([]*Command{{Name: "x.create", Kind: "action", OperationID: "createX"}}); err == nil {
 		t.Fatal("standard action verb accepted")

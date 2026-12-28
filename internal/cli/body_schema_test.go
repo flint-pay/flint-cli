@@ -209,13 +209,6 @@ func TestSchemaInputDescribesTheInputBody(t *testing.T) {
 	if body["allOf"] == nil || body["oneOf"] != nil {
 		t.Errorf("payment-intents.create body schema should keep the public request shape: %v", body)
 	}
-	// The MCP tool schema keeps execution controls and the public body.
-	// The one public operation supports both standalone and order-owned bodies.
-	tool, _ := schemaForMCPCommand(command)
-	properties, _ := tool["properties"].(map[string]any)
-	if properties["_flint"] == nil || properties["amount_money"] == nil || properties["order_id"] == nil || properties["order"] != nil || tool["oneOf"] != nil {
-		t.Errorf("MCP tool schema differs from the public operation: %v", properties)
-	}
 }
 
 func TestClientDryRunValidatesTheRequestBody(t *testing.T) {
@@ -467,11 +460,11 @@ func TestAPIKeyAccessFlagsOnUpdateAndSandboxCommands(t *testing.T) {
 // refused before any request.
 func TestMCPAPIKeyCreateRequiresAccess(t *testing.T) {
 	app, _, _ := testApp(t, "http://127.0.0.1:1")
-	refused := mcpCall(t, app, mcpAllToolsOptions(t), "api-keys_create", map[string]any{"name": "ci", "scopes": []any{"customers.read"}, "_flint": map[string]any{"dry_run": "client"}})
+	refused := mcpCall(t, app, mcpServeOptions(t), "api-keys.create", map[string]any{"name": "ci", "scopes": []any{"customers.read"}, "_flint": map[string]any{"dry_run": "client"}})
 	if refused["isError"] != true || lookupPathValue(mcpErrorJSON(t, refused), "error.code") != "INVALID_REQUEST" || lookupPathValue(mcpErrorJSON(t, refused), "error.details.0.param") != "access" {
 		t.Fatalf("scopes without access = %s", mcpResultText(refused))
 	}
-	accepted := mcpCall(t, app, mcpAllToolsOptions(t), "api-keys_create", map[string]any{"name": "ci", "access": "restricted", "scopes": []any{"customers.read"}, "_flint": map[string]any{"dry_run": "client"}})
+	accepted := mcpCall(t, app, mcpServeOptions(t), "api-keys.create", map[string]any{"name": "ci", "access": "restricted", "scopes": []any{"customers.read"}, "_flint": map[string]any{"dry_run": "client"}})
 	want := map[string]any{"name": "ci", "access": "restricted", "scopes": []any{"customers.read"}}
 	if body := lookupPathValue(mcpResultJSON(t, accepted), "data.body"); accepted["isError"] == true || !reflect.DeepEqual(body, want) {
 		t.Fatalf("restricted create = %v (%s)", body, mcpResultText(accepted))

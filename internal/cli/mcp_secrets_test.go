@@ -18,7 +18,6 @@ func TestMCPSecretResults(t *testing.T) {
 		name, operation, tool, route, reply, secret, pointer, id, mask string
 		arguments                                                      map[string]any
 		selectFields                                                   []any
-		typed                                                          bool
 	}{
 		{
 			name: "api key", operation: "api-keys.create", tool: "flint_write", route: "/v1/api-keys",
@@ -39,10 +38,10 @@ func TestMCPSecretResults(t *testing.T) {
 			arguments: map[string]any{"url": "https://example.com/webhooks", "enabled_events": []any{"order.paid"}, "signing_methods": []any{"hmac"}},
 		},
 		{
-			name: "typed webhook rotation", operation: "webhook-endpoints.rotate-secret", tool: "webhook_endpoints_rotate_secret", route: "/v1/webhook-endpoints/whep_fixture/rotate-secret",
+			name: "webhook rotation", operation: "webhook-endpoints.rotate-secret", tool: "flint_write", route: "/v1/webhook-endpoints/whep_fixture/rotate-secret",
 			reply:  `{"data":{"webhook_endpoint_id":"whep_fixture","secret":"whsec_synthetic_rotation"}}`,
 			secret: "whsec_synthetic_rotation", pointer: "/data/secret", id: "whep_fixture", mask: "whsec_…",
-			arguments: map[string]any{"webhook_endpoint_id": "whep_fixture"}, typed: true,
+			arguments: map[string]any{"webhook_endpoint_id": "whep_fixture"},
 		},
 		{
 			name: "read with opaque checkout link", operation: "checkout-sessions.list", tool: "flint_read", route: "/v1/checkout-sessions",
@@ -76,10 +75,6 @@ func TestMCPSecretResults(t *testing.T) {
 			if tc.tool == "flint_read" {
 				delete(args, "idempotency_key")
 				delete(args, "confirm")
-			}
-			if tc.typed {
-				opts = mcpServeOptions(t, "--tools", tc.operation)
-				args = map[string]any{"webhook_endpoint_id": tc.arguments["webhook_endpoint_id"], "confirm": true, "idempotency_key": "synthetic-secret-test"}
 			}
 			result := mcpCall(t, app, opts, tc.tool, args)
 			raw, err := json.Marshal(result)

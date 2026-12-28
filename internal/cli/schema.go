@@ -265,16 +265,6 @@ func commandDocument(c *Command, requested string) map[string]any {
 	return out
 }
 
-// schemaForCommand returns the output schema, or the MCP tool input schema:
-// the request body plus path and query arguments.
-func schemaForCommand(c *Command, input bool) (map[string]any, *CLIError) {
-	schema, e := commandSchema(c, input)
-	if e != nil || !input {
-		return schema, e
-	}
-	return addCLIArgumentsToSchema(schema, c), nil
-}
-
 // requestBodySchema describes exactly the JSON object that --input supplies.
 func requestBodySchema(c *Command) (map[string]any, *CLIError) {
 	return commandSchema(c, true)
@@ -426,136 +416,6 @@ func walkJSONSchemas(value any, visit func(map[string]any)) {
 	}
 }
 
-func addCLIArgumentsToSchema(schema map[string]any, c *Command) map[string]any {
-	// An empty API body still admits path arguments and CLI controls in MCP.
-	if schema["maxProperties"] == float64(0) {
-		delete(schema, "maxProperties")
-	}
-	properties, _ := schema["properties"].(map[string]any)
-	if properties == nil {
-		properties = map[string]any{}
-		schema["properties"] = properties
-	}
-	if c.CanonicalName == "api" {
-		// Older clients send body fields as extra top-level keys; body is the
-		// documented form.
-		schema["additionalProperties"] = true
-		properties["body"] = map[string]any{"type": "object", "description": "JSON request body for POST, PUT, and PATCH routes."}
-	}
-	requiredSet := map[string]bool{}
-	if existing, ok := schema["required"].([]any); ok {
-		for _, v := range existing {
-			requiredSet[fmt.Sprint(v)] = true
-		}
-	}
-	parameters := operationParameterSchemas(c.OperationID)
-	for _, arg := range c.Arguments {
-		// Body convenience flags are documented in `schema command`; the input
-		// schema stays faithful to the public request body so agents do not have
-		// to provide both a public field and its CLI shorthand.
-		if arg.Name == "input" || (arg.BodyPath != "" && arg.Positional == 0 && arg.Query == "") {
-			continue
-		}
-		property := map[string]any{"type": map[string]string{"integer": "integer", "number": "number", "boolean": "boolean"}[arg.Type]}
-		if property["type"] == "" {
-			property["type"] = "string"
-		}
-		if arg.Type == "integer" && (arg.Name == "page_size" || arg.Query == "page_size") {
-			property["minimum"] = 1
-			property["maximum"] = 100
-		}
-		// Query and path parameters keep the enums, defaults, and bounds of the
-		// public contract, so agents see the values the API accepts.
-		parameter := parameters["path:"+arg.Name]
-		if arg.Query != "" {
-			parameter = parameters["query:"+arg.Query]
-		}
-		if arg.Repeat {
-			parameter, _ = parameter["items"].(map[string]any)
-		}
-		for _, keyword := range []string{"enum", "default", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "minLength", "maxLength", "pattern", "format", "x-enum-descriptions"} {
-			if value, ok := parameter[keyword]; ok {
-				property[keyword] = value
-			}
-		}
-		if arg.Query != "" && arg.Type == "time" {
-			delete(property, "format")
-		}
-		if arg.Repeat {
-			property = map[string]any{"type": "array", "items": property}
-			if arg.Required {
-				property["minItems"] = 1
-			}
-		}
-		description := arg.Description
-		if arg.IDPrefix != "" && !strings.Contains(description, arg.IDPrefix) {
-			description = strings.TrimSuffix(strings.TrimSpace(description), ".")
-			if description == "" {
-				description = "Flint ID"
-			}
-			description += " (" + arg.IDPrefix + "...)"
-		}
-		if description != "" {
-			property["description"] = description
-		}
-		if c.CanonicalName == "api" {
-			switch arg.Name {
-			case "method":
-				property["enum"] = []string{"GET", "POST", "PUT", "PATCH", "DELETE", "get", "post", "put", "patch", "delete"}
-				if arg.Description == "" {
-					property["description"] = "HTTP method of the documented public API route."
-				}
-			case "path":
-				if arg.Description == "" {
-					property["description"] = "Documented /v1 path with IDs filled in, optionally with a query string, e.g. /v1/customers/cus_123."
-				}
-			}
-		}
-		properties[arg.Name] = property
-		if arg.Required {
-			requiredSet[arg.Name] = true
-		}
-	}
-	if controls := mcpControlSchemas(c); len(controls) > 0 {
-		controlSchema := map[string]any{"type": "object", "description": "Execution controls; see help topic controls.", "additionalProperties": false, "properties": controls}
-		if commandIdempotencyClass(c) == "required" {
-			controlSchema["required"] = []string{"idempotency_key"}
-			requiredSet["_flint"] = true
-		}
-		properties["_flint"] = controlSchema
-	}
-	if len(requiredSet) > 0 {
-		required := make([]string, 0, len(requiredSet))
-		for name := range requiredSet {
-			required = append(required, name)
-		}
-		sort.Strings(required)
-		schema["required"] = required
-	}
-	// CLI arguments accompany the selected request branch in MCP input.
-	// Closed public branches must admit those arguments as well; the root
-	// properties already validate them, so each branch only names them.
-	if variants, ok := schema["oneOf"].([]any); ok {
-		defs, _ := schema["$defs"].(map[string]any)
-		for _, raw := range variants {
-			branch, _ := raw.(map[string]any)
-			if ref, ok := branch["$ref"].(string); ok {
-				branch, _ = defs[strings.TrimPrefix(ref, "#/$defs/")].(map[string]any)
-			}
-			if branch == nil || branch["additionalProperties"] != false {
-				continue
-			}
-			branchProperties, _ := branch["properties"].(map[string]any)
-			for name := range properties {
-				if _, exists := branchProperties[name]; !exists {
-					branchProperties[name] = map[string]any{}
-				}
-			}
-		}
-	}
-	return schema
-}
-
 // operationParameterSchemas maps "query:NAME" and "path:NAME" to the schema of
 // each parameter of a public operation.
 func operationParameterSchemas(operationID string) map[string]map[string]any {
@@ -572,69 +432,6 @@ func operationParameterSchemas(operationID string) map[string]map[string]any {
 		}
 	}
 	return out
-}
-
-// mcpControlSchemas lists the _flint execution controls that apply to a tool.
-// Controls that do nothing over MCP (debug, quiet, color, progress, open) are
-// not offered; help topic controls explains each one in full.
-func mcpControlSchemas(c *Command) map[string]any {
-	control := func(schema map[string]any, description string) map[string]any {
-		schema["description"] = description
-		return schema
-	}
-	controls := map[string]any{}
-	api := c.CanonicalName == "api"
-	// Local checks that validate the credential against the API also need the
-	// live acknowledgement; only API tools select a profile or merchant guard.
-	credentialed := !c.Local || c.CanonicalName == "doctor" || c.CanonicalName == "init" || c.CanonicalName == "config.validate"
-	if credentialed {
-		controls["live"] = control(map[string]any{"type": "boolean"}, "Acknowledge a live credential.")
-	}
-	if !c.Local {
-		controls["merchant"] = control(map[string]any{"type": "string"}, "Target this mer_ merchant with a partner app token; otherwise require the credential to belong to it. Cannot replace a merchant pinned in the server configuration.")
-		controls["profile"] = control(map[string]any{"type": "string"}, "CLI profile.")
-	}
-	if credentialed || c.CanonicalName == "help.search" || c.CanonicalName == "signup" {
-		controls["timeout"] = control(map[string]any{"type": "string"}, "Total request budget including retries, e.g. 150s (default).")
-	}
-	if c.Supports.IdempotencyKey || api {
-		controls["idempotency_key"] = control(map[string]any{"type": "string", "minLength": 1}, "Reuse the same key when retrying, or the write may run twice.")
-	}
-	if c.Mutation || api {
-		controls["dry_run"] = control(map[string]any{"type": "string", "enum": []string{"client"}}, "\"client\": prepare without sending.")
-	}
-	if c.Sensitive || c.Destructive || api {
-		controls["confirm"] = control(map[string]any{"type": "boolean"}, "Confirm this operation.")
-	}
-	if (c.Mutation && c.Destructive) || api {
-		controls["preview"] = control(map[string]any{"type": "boolean"}, "Show the effect without changing anything.")
-	}
-	if api {
-		controls["paginate"] = control(map[string]any{"type": "boolean"}, "Return every page as records. GET only.")
-		controls["page_size"] = control(map[string]any{"type": "integer", "minimum": 1, "maximum": 100}, "Resources per page.")
-		controls["page_token"] = control(map[string]any{"type": "string"}, "next_page_token from a previous page.")
-		controls["all"] = control(map[string]any{"type": "boolean"}, "Fetch and merge every page. GET only.")
-	}
-	if c.Supports.Pagination && !c.Stream {
-		controls["all"] = control(map[string]any{"type": "boolean"}, "Fetch every page.")
-	}
-	if c.Stream {
-		controls["max_events"] = control(map[string]any{"type": "integer", "minimum": 1}, "Stop after this many records.")
-		controls["for"] = control(map[string]any{"type": "string"}, "Maximum duration, e.g. 30s.")
-	}
-	if c.Supports.WaitFor {
-		controls["wait_for"] = control(map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "string"}}, "Poll until each FIELD=VALUE holds.")
-		controls["for"] = control(map[string]any{"type": "string"}, "Maximum wait, e.g. 30s.")
-	}
-	if expansions, err := expansionValues(c.OperationID); err == nil && len(expansions) > 0 {
-		controls["expand"] = control(map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "string", "enum": expansions}}, "Include related resources.")
-	}
-	if c.Supports.Field {
-		controls["field"] = control(map[string]any{"type": "string"}, "Path inside the resource.")
-		controls["select"] = control(map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "string"}}, "Paths inside each resource.")
-		controls["jq"] = control(map[string]any{"type": "string"}, "jq expression for the result.")
-	}
-	return controls
 }
 
 func rewriteSchemaRefs(value any) any {
@@ -745,6 +542,69 @@ func errorCatalog() map[string]any {
 			{"code": "OUTPUT_WRITE_FAILED", "exit_code": ExitNetwork},
 		},
 	}
+}
+
+// eventList is the compact webhook catalog: every event type with its
+// one-line summary, plus how deliveries are signed and retried.
+func eventList() (map[string]any, *CLIError) {
+	summaries, err := eventTypeSummaries()
+	doc := loadOperationMetadata()
+	if err != nil {
+		return nil, cliError(ExitUsage, errorTypeInternal, "SCHEMA_SNAPSHOT_INVALID", "The embedded webhook catalog could not be read.")
+	}
+	data := map[string]any{
+		"event_types": summaries,
+		"count":       len(summaries),
+		"next":        "Run flint schema events <type-or-prefix> for payload schemas, for example flint schema events payment_intent.",
+	}
+	for _, key := range []string{"signing", "retry_policy", "secret_rotation"} {
+		if value, ok := doc.WebhookMetadata[key]; ok {
+			data[key] = value
+		}
+	}
+	return map[string]any{"data": data}, nil
+}
+
+// eventSchemas is the webhook catalog for one event type or prefix.
+func eventSchemas(filter string) (any, *CLIError) {
+	filter = strings.TrimSuffix(strings.TrimSpace(filter), ".")
+	match := func(eventType string) bool { return eventType == filter || strings.HasPrefix(eventType, filter+".") }
+	catalog, err := eventCatalogFor(match)
+	if err != nil {
+		return nil, cliError(ExitUsage, errorTypeInternal, "SCHEMA_SNAPSHOT_INVALID", err.Error())
+	}
+	if webhooks, _ := catalog["webhooks"].(map[string]any); len(webhooks) > 0 {
+		return catalog, nil
+	}
+	summaries, _ := eventTypeSummaries()
+	type candidate struct {
+		name     string
+		distance int
+	}
+	var candidates []candidate
+	for _, summary := range summaries {
+		name := summary["event_type"]
+		group, _, _ := strings.Cut(name, ".")
+		distance := min(editDistance(filter, name), editDistance(filter, group))
+		if strings.Contains(name, filter) {
+			distance = 0
+		}
+		if distance <= max(2, len(filter)/3) {
+			candidates = append(candidates, candidate{name, distance})
+		}
+	}
+	sort.SliceStable(candidates, func(i, j int) bool { return candidates[i].distance < candidates[j].distance })
+	var suggestions []string
+	for _, c := range candidates[:min(3, len(candidates))] {
+		suggestions = append(suggestions, c.name)
+	}
+	message := "No webhook event type matches " + filter + "."
+	if len(suggestions) > 0 {
+		message += " Did you mean " + strings.Join(suggestions, ", ") + "?"
+	}
+	e := usageError("UNKNOWN_EVENT_TYPE", message+" Run flint schema events to list event types.", "event_type")
+	e.Details = []map[string]any{{"input": filter, "suggestions": suggestions}}
+	return nil, e
 }
 
 func eventCatalog() (any, error) { return eventCatalogFor(nil) }

@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.0.0
+
+See [Migrating to 3.0.0](docs/migrating-3.0.md) for script and MCP examples.
+
+- **Breaking** Pass resource IDs directly. If you use `@last` or `@last.<prefix>` in ID arguments, ID flags, or MCP path and query inputs, Flint stops before sending a request. As in 2.0.0, Flint sends them as plain text in `--input` JSON, MCP body fields, and raw `flint api` paths. You can still list and clear history.
+- **Breaking** Pass `--live` on every command that reads or changes live merchant data, even with a saved live context. Tokens whose environment Flint can't verify also require `--live`.
+- **Breaking** With a buyer token or any token whose environment Flint can't verify, scripts now need `--live` and `--confirm` on 23 commands. These cover buyer checkouts, checkout verification, account changes, gift cards, payment methods, wallet card setup, resending license keys and receipts, and pausing or resuming subscriptions. For example, run `flint me subscriptions pause sub_123 --live --confirm`.
+- With a live credential, you can now omit `--live` for `whoami`, `auth status`, `config validate`, `login` with a saved session, client dry runs, and most `--preview` runs. `orders pay --preview` still needs `--live` when a `--payment-source-token` lacks a payment intent ID and Flint has to look it up.
+- **Breaking** The MCP server no longer accepts `--tools` or individual operation tools. Use `flint_search`, `flint_describe`, `flint_read`, `flint_write`, and `flint_help`. For `flint_describe` and `flint_help`, replace underscore names such as `refunds_create` with dotted IDs such as `refunds.create`.
+
 ## 2.0.0
 
 - **Breaking:** flags follow the API's December 2026 request names. For example, `customer-sessions create` takes `--scopes` instead of `--capabilities`, and `orders gift-cards create` takes `--gift-card-id` instead of `--store-credit-id`. The [migration guide](docs/migrating-2.0.md) lists every renamed and removed flag. The API refuses the old names, so CLI 1.0.0 can't send these inputs.

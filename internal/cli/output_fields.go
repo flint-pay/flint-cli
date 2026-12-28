@@ -68,7 +68,7 @@ func resourceOutputSchema(cmd *Command) (map[string]any, map[string]any) {
 	if runtimeOutputSchema(cmd) {
 		return nil, nil
 	}
-	schema, e := schemaForCommand(cmd, false)
+	schema, e := commandSchema(cmd, false)
 	if e != nil {
 		return nil, nil
 	}

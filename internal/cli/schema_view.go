@@ -5,7 +5,7 @@ import (
 	"maps"
 )
 
-// commandDiscoverySchema is the boundary for future describe and typed tools.
+// commandDiscoverySchema is the schema reader for describe and MCP discovery.
 // The existing full schema exports and execution validator stay authoritative.
 func commandDiscoverySchema(cmd *Command, input bool) (*schemaview.Reader, map[string]any, *CLIError) {
 	var schema map[string]any

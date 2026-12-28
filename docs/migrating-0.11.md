@@ -25,6 +25,6 @@ New commands: `files.get`, `inventory-reservations.update`, `invoices.manual-pay
 ## Other changes
 
 - `FLINT_WORKLOAD_IDENTITY_ID` authenticates with workload identity federation. `FLINT_CHECKOUT_SESSION_SECRET` and `FLINT_CHECKOUT_SESSION_ID` are no longer read.
-- Fraud warning IDs use the `frw_` prefix, so the history reference is `@last.frw` instead of `@last.fw`.
+- Fraud warning IDs use the `frw_` prefix.
 - `flint sandboxes api-keys create` sends `POST /v1/developer/sandboxes/{sandbox_id}/api-keys`. Against a server that does not have that route yet, it retries the older `/test-key` route once with the same idempotency key.
 - `flint signup` follows the onboarding next step's `action_type` and `owner`: it submits `advance_onboarding` to `POST /v1/onboarding/advance`, issues the key at `create_api_key`, and stops with `SIGNUP_HUMAN_ACTION_REQUIRED` for `create_merchant_account_session` or any step another party owns. It still accepts the older `code` and `submit_endpoint` fields, and no longer sends `sandbox_id` when issuing the initial key, which is always in the default sandbox.

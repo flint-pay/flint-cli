@@ -25,9 +25,9 @@ func TestMixedAuthAccessTokenMutationSafety(t *testing.T) {
 		{"live confirmed", "live", "", 200, ExitOK, []string{"--live", "--confirm"}, true},
 		{"sandbox", "sandbox", "", 200, ExitOK, nil, true},
 		{"merchant guard", "live", "MERCHANT_GUARD_MISMATCH", 200, ExitAuth, []string{"--live", "--confirm", "--merchant", "mer_other"}, false},
-		{"unverified", "", "UNVERIFIED_ENVIRONMENT_CONFIRMATION_REQUIRED", 401, ExitConfirmation, nil, false},
+		{"unverified", "", "LIVE_ACKNOWLEDGEMENT_REQUIRED", 401, ExitAuth, nil, false},
 		{"unverified with live", "", "UNVERIFIED_ENVIRONMENT_CONFIRMATION_REQUIRED", 401, ExitConfirmation, []string{"--live"}, false},
-		{"unverified confirmed", "", "", 401, ExitOK, []string{"--confirm"}, true},
+		{"unverified confirmed", "", "", 401, ExitOK, []string{"--live", "--confirm"}, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			auths, writes := 0, 0
@@ -92,7 +92,7 @@ func TestMCPMixedAuthAccessTokenSafety(t *testing.T) {
 				}
 				args["_flint"] = controls
 			}
-			result := mcpCall(t, app, mcpAllToolsOptions(t, test.flags...), "sandboxes_create", args)
+			result := mcpCall(t, app, mcpServeOptions(t, test.flags...), "sandboxes.create", args)
 			if auths != 1 || (writes == 1) != test.write || writes > 1 || (result["isError"] == true) == test.write {
 				t.Fatalf("auths=%d writes=%d result=%v", auths, writes, result)
 			}
@@ -296,7 +296,7 @@ func TestLimitContinuationUsesRemainingPageSize(t *testing.T) {
 			defer server.Close()
 			app, out, _ := testApp(t, server.URL)
 			t.Setenv("FLINT_ACCESS_TOKEN", "synthetic-read-token")
-			exit, result := runJSON(t, app, out, "customers", "list", "--limit", fmt.Sprint(limit))
+			exit, result := runJSON(t, app, out, "customers", "list", "--live", "--limit", fmt.Sprint(limit))
 			if exit != ExitOK || len(result["data"].([]any)) != limit || result["next_page_token"] != fmt.Sprint(limit) || len(sizes) != (limit+99)/100 {
 				t.Fatalf("exit=%d page sizes=%v result=%v", exit, sizes, result)
 			}

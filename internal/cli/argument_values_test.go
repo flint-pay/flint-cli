@@ -291,25 +291,6 @@ func TestHelpDescriptionLint(t *testing.T) {
 	}
 }
 
-func TestQueryArrayHistoryReferences(t *testing.T) {
-	app, _, _ := testApp(t, "http://127.0.0.1:1")
-	resolved := ResolvedConfig{ProfileName: "default", Environment: "sandbox"}
-	if err := app.saveHistory(History{Entries: []HistoryEntry{{ID: "ord_history", ResourceType: "order", Profile: "default", Environment: "sandbox"}}}); err != nil {
-		t.Fatal(err)
-	}
-	cmd, _ := app.Registry.ByName("orders.list")
-	opts := defaultOptions()
-	opts.Raw["order-id"] = []string{"@last.ord,ord_explicit"}
-	req, err := app.prepareRequest(t.Context(), cmd, opts, resolved, "", "http://127.0.0.1:1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	parsed, _ := url.Parse(req.Path)
-	if got := parsed.Query()["order_id"]; !reflect.DeepEqual(got, []string{"ord_history", "ord_explicit"}) {
-		t.Fatalf("query history values=%v", got)
-	}
-}
-
 func TestMCPQueryTimeDescriptions(t *testing.T) {
 	app := discoveryFixture(t)
 	cmd, _ := app.Registry.ByName("customers.list")
@@ -325,22 +306,6 @@ func TestMCPQueryTimeDescriptions(t *testing.T) {
 	if description, _ := field["description"].(string); !strings.Contains(description, queryTimeGuidance) || field["format"] != nil {
 		t.Fatalf("discovery time guidance missing: %v", field)
 	}
-	full, schemaErr := schemaForCommand(cmd, true)
-	if schemaErr != nil {
-		t.Fatal(schemaErr)
-	}
-	property := lookupPathValue(full, "properties.created_after").(map[string]any)
-	if description, _ := property["description"].(string); !strings.Contains(description, queryTimeGuidance) || property["format"] != nil {
-		t.Fatalf("full schema time guidance missing: %v", property)
-	}
-	typed, typedErr := schemaForMCPTool(cmd, app.mcpPolicy(mcpServeOptions(t, "--tools", "all")))
-	if typedErr != nil {
-		t.Fatal(typedErr)
-	}
-	if format := lookupPathValue(typed, "properties.created_after.format"); format != nil {
-		t.Fatalf("typed relative query format=%v", format)
-	}
-
 	catalog := commandDocument(cmd, cmd.Name)
 	for _, raw := range catalog["arguments"].([]any) {
 		argument := raw.(map[string]any)

@@ -6,58 +6,6 @@ import (
 	"testing"
 )
 
-func TestMCPSafetyMetadataDistinguishesHintsAndGates(t *testing.T) {
-	app := discoveryFixture(t)
-	policy := app.mcpPolicy(defaultOptions())
-	policy.toolsFlag = []string{"all"}
-	policy.toolPrefixes = []string{"customers.create", "customers.update", "refunds.create", "customers.addresses.delete", "history.clear"}
-	tools, e := app.mcpAdvertisedTools(policy, latestMCPProtocolVersion)
-	if e != nil {
-		t.Fatal(e)
-	}
-	index, err := app.operationIndex()
-	if err != nil {
-		t.Fatal(err)
-	}
-	seen := 0
-	for _, tool := range tools {
-		name := fmt.Sprint(tool["name"])
-		if mcpAlwaysEnabled(name) {
-			continue
-		}
-		seen++
-		meta, ok := tool["_meta"].(map[string]any)
-		if !ok {
-			t.Fatalf("%s lacks metadata", name)
-		}
-		entry, ok := index.Lookup(name)
-		if !ok {
-			t.Fatalf("%s is not indexed", name)
-		}
-		if meta["com.withflintpay/operation"] != entry.ID {
-			t.Fatal(tool)
-		}
-		if (meta["com.withflintpay/sensitive"] == true) != entry.Sensitive {
-			t.Fatal(tool)
-		}
-		hints := tool["annotations"].(map[string]any)
-		if hints["destructiveHint"] != (entry.Kind == "write" && entry.Irreversible) {
-			t.Fatal(tool)
-		}
-		props := tool["inputSchema"].(map[string]any)["properties"].(map[string]any)
-		_, confirm := props["confirm"]
-		if confirm != entry.ConfirmRequired() {
-			t.Fatalf("%s confirm=%t, gated=%t", entry.ID, confirm, entry.ConfirmRequired())
-		}
-		if entry.ConfirmRequired() && !strings.Contains(fmt.Sprint(tool["description"]), "Needs confirm: true") {
-			t.Fatal(tool)
-		}
-	}
-	if seen != 5 {
-		t.Fatalf("saw %d typed tools", seen)
-	}
-}
-
 func TestMCPSafetyActionsPreserveFallbackAndRecovery(t *testing.T) {
 	app := discoveryFixture(t)
 	t.Setenv("FLINT_API_KEY", "flint_test_synthetic")

@@ -61,23 +61,14 @@ func TestMCPSetupToolsDoNotProbeFreshKeyring(t *testing.T) {
 	}
 	app.LoadCredential = func(string) (string, error) { t.Error("fresh MCP profile queried keyring"); return "", nil }
 	for _, name := range []string{"init", "doctor"} {
-		cmd, ok := app.mcpTool(name, mcpPolicy{allTools: true})
-		if !ok {
-			t.Fatalf("setup tool %s unavailable", name)
-		}
-		schema, e := schemaForMCPTool(cmd, mcpPolicyFromOptions(defaultOptions()))
-		if e != nil {
-			t.Fatal(e)
-		}
-		if _, ok := lookupPath(schema, "properties.credential_store"); ok {
-			t.Error("agent can change credential store")
-		}
-		if _, ok := lookupPath(schema, "properties.fix"); ok {
-			t.Error("doctor can rewrite configuration")
+		description := discoveryData(t, app, app.mcpPolicy(defaultOptions()), "flint_describe", map[string]any{"operation": name})
+		fields := discoveryFields(t, description["arguments"])
+		if fields["credential_store"] != nil || fields["fix"] != nil {
+			t.Errorf("%s advertises configuration changes: %v", name, fields)
 		}
 	}
 	for i := 0; i < 2; i++ {
-		result := mcpCall(t, app, defaultOptions(), "customers_list", map[string]any{})
+		result := mcpCall(t, app, defaultOptions(), "customers.list", map[string]any{})
 		if result["isError"] != true || !strings.Contains(mcpResultText(result), "No Flint credential") {
 			t.Fatalf("result=%v", result)
 		}

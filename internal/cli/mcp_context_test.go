@@ -26,11 +26,11 @@ func TestMCPContextSwitchRequiresRestart(t *testing.T) {
 			if got := fmt.Sprint(conn.next()); !strings.Contains(got, "test_ctx_a") {
 				t.Fatalf("startup context: %s", got)
 			}
-			args := []string{"context", "switch", target, "--output", "json"}
+			flags := []string{"--output", "json"}
 			if target == "ctx_live" {
-				args = append(args, "--live")
+				flags = append(flags, "--live")
 			}
-			if exit := other.Run(args); exit != ExitOK {
+			if exit := other.Run(append([]string{"context", "switch", target}, flags...)); exit != ExitOK {
 				t.Fatalf("switch: %d %s %s", exit, other.Stdout, other.Stderr)
 			}
 			for _, tool := range []string{"flint_read", "flint_write", "flint_describe"} {
@@ -47,7 +47,7 @@ func TestMCPContextSwitchRequiresRestart(t *testing.T) {
 			if exit := conn.close(); exit != ExitOK {
 				t.Fatal(exit)
 			}
-			if exit := other.Run([]string{"auth", "status", "--output", "json"}); exit != ExitOK {
+			if exit := other.Run(append([]string{"auth", "status"}, flags...)); exit != ExitOK {
 				t.Fatalf("terminal credential no longer usable: %d", exit)
 			}
 		})

@@ -200,12 +200,12 @@ func TestSignupFlowMCP(t *testing.T) {
 		}
 		signupFlowSuccess(t, w, r)
 	})
-	app.mcpContext = app.pinMCPContext(mcpServeOptions(t, "--tools", "signup"))
+	app.mcpContext = app.pinMCPContext(mcpServeOptions(t))
 	for i, args := range []map[string]any{
 		{"email": "dev@example.com", "first_name": "Ada", "last_name": "Lovelace", "timezone": "America/Chicago"},
 		{"verification_code": "123456"},
 	} {
-		response := app.handleMCP(jsonRPCRequest{JSONRPC: "2.0", ID: i + 1, Method: "tools/call", Params: map[string]any{"name": "signup", "arguments": args}}, mcpServeOptions(t, "--tools", "signup"))
+		response := app.handleMCP(jsonRPCRequest{JSONRPC: "2.0", ID: i + 1, Method: "tools/call", Params: map[string]any{"name": "flint_write", "arguments": map[string]any{"operation": "signup", "arguments": args}}}, mcpServeOptions(t))
 		if valueAt(response, "result.isError") == true || valueAt(response, "error") != nil {
 			t.Fatalf("MCP response = %#v", response)
 		}

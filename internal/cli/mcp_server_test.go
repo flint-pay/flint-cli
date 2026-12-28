@@ -59,12 +59,6 @@ func mcpServeOptions(t *testing.T, flags ...string) Options {
 	return opts
 }
 
-// mcpAllToolsOptions serves every tool, as flint mcp serve --tools all does.
-func mcpAllToolsOptions(t *testing.T, flags ...string) Options {
-	t.Helper()
-	return mcpServeOptions(t, append([]string{"--tools", "all"}, flags...)...)
-}
-
 // mcpCall adapts old operational fixtures to the public call surface. Tests of
 // accepted and rejected wire names use handleMCP directly.
 func mcpCall(t *testing.T, app *App, opts Options, name string, arguments map[string]any) map[string]any {
@@ -106,16 +100,11 @@ func mcpCall(t *testing.T, app *App, opts Options, name string, arguments map[st
 		if cmd.Mutation && cmd.Supports.IdempotencyKey && controls["idempotency_key"] == nil {
 			controls["idempotency_key"] = "mcp-regression-fixture"
 		}
-		if mcpPolicyFromOptions(opts).defaultToolSet() {
-			name = "flint_read"
-			if cmd.Mutation || cmd.Stream || cmd.CanonicalName == "history.clear" || cmd.CanonicalName == "init" || cmd.CanonicalName == "signup" {
-				name = "flint_write"
-			}
-			arguments = map[string]any{"operation": cmd.CanonicalName, "arguments": args}
-		} else {
-			name = mcpToolName(cmd.CanonicalName)
-			arguments = args
+		name = "flint_read"
+		if cmd.Mutation || cmd.Stream || cmd.CanonicalName == "history.clear" || cmd.CanonicalName == "init" || cmd.CanonicalName == "signup" {
+			name = "flint_write"
 		}
+		arguments = map[string]any{"operation": cmd.CanonicalName, "arguments": args}
 		for key, value := range controls {
 			arguments[key] = value
 		}
@@ -267,55 +256,23 @@ func mcpListedTools(t *testing.T, app *App, opts Options, version string) ([]map
 	return tools.([]map[string]any), len(bytes.TrimSpace(raw.Bytes()))
 }
 
-func TestMCPToolsListIsCompactAndFilterable(t *testing.T) {
-	app, _, _ := testApp(t, "")
-	tools, size := mcpListedTools(t, app, mcpAllToolsOptions(t), latestMCPProtocolVersion)
-	// The refreshed public request schemas include larger checkout, delivery,
-	// and subscription unions, and named variants such as the API key access
-	// branches. Keep a bounded catalog and check output schemas separately so
-	// their accidental inclusion cannot hide inside this budget.
-	if size > 3<<20 {
-		t.Fatalf("tools/list is %d bytes; expected at most 3 MiB", size)
-	}
-	for _, tool := range tools {
-		if _, ok := tool["outputSchema"]; ok {
-			t.Fatalf("tool %s embeds an outputSchema", tool["name"])
-		}
-		if title, _ := tool["title"].(string); title == "" {
-			t.Fatalf("tool %s has no title", tool["name"])
-		}
-	}
-	filtered, filteredSize := mcpListedTools(t, app, mcpServeOptions(t, "--tools", "customers,payment-links"), latestMCPProtocolVersion)
-	if filteredSize >= size/4 || len(filtered) == 0 {
-		t.Fatalf("filtered tools/list is %d bytes with %d tools", filteredSize, len(filtered))
-	}
-	for _, tool := range filtered {
-		name := tool["name"].(string)
-		if !(mcpPrefixMatches("customers", name) || strings.HasPrefix(name, "payment_links_") || mcpPrefixMatches("help", name) || mcpAlwaysEnabled(name)) {
-			t.Fatalf("filter exposed %s", name)
-		}
-		if name == "customer-sessions.create" {
-			t.Fatal("prefix customers must not match customer-sessions")
-		}
-	}
-	call := app.handleMCP(jsonRPCRequest{JSONRPC: "2.0", ID: 2, Method: "tools/call", Params: map[string]any{"name": "version"}}, mcpServeOptions(t, "--tools", "customers"))
-	if call["error"] == nil && lookupPathValue(call, "result.isError") != true {
-		t.Fatalf("filtered-out tool call = %#v", call)
-	}
-}
-
 func TestMCPServeRejectsInvalidStartupFlags(t *testing.T) {
 	for _, test := range []struct {
 		args []string
 		code string
 	}{
-		{[]string{"mcp", "serve", "--tools", "customers,not-a-resource"}, "UNKNOWN_TOOL_PREFIX"},
-		{[]string{"mcp", "serve", "--tools", ","}, "INVALID_FLAG_VALUE"},
+		{[]string{"mcp", "serve", "--tools", "all"}, "UNSUPPORTED_FLAG"},
+		{[]string{"mcp", "serve", "--tools=customers"}, "UNSUPPORTED_FLAG"},
+		{[]string{"mcp", "serve", "--tools", "customers", "--tools", "orders"}, "UNSUPPORTED_FLAG"},
+		{[]string{"mcp", "serve", "--tools"}, "UNSUPPORTED_FLAG"},
 		{[]string{"mcp", "serve", "--live"}, "LIVE_REQUIRES_ALLOW_LIVE"},
 	} {
 		app, stdout, stderr := testApp(t, "")
 		app.Stdin = strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}` + "\n")
 		exit := app.Run(append(test.args, "--output", "json"))
+		if test.code == "UNSUPPORTED_FLAG" && !strings.Contains(stdout.String(), "flint_search") {
+			t.Errorf("missing migration guidance: %s", stdout)
+		}
 		if exit != ExitUsage || !strings.Contains(stdout.String(), test.code) || strings.Contains(stdout.String(), `"result"`) {
 			t.Fatalf("%v: exit=%d stdout=%s stderr=%s", test.args, exit, stdout, stderr)
 		}
@@ -327,7 +284,10 @@ func TestMCPServeHelpDocumentsSetup(t *testing.T) {
 	if exit := app.Run([]string{"mcp", "serve", "--help"}); exit != ExitOK {
 		t.Fatalf("exit=%d", exit)
 	}
-	for _, want := range []string{"--tools", "--allow-live", "--allow-destructive", "FLINT_API_KEY", "FLINT_PROFILE", "Examples:"} {
+	if strings.Contains(stdout.String(), "--tools") {
+		t.Fatal("removed --tools is advertised")
+	}
+	for _, want := range []string{"--read-only", "--allow-live", "--allow-destructive", "FLINT_API_KEY", "FLINT_PROFILE", "Examples:"} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Fatalf("mcp serve --help is missing %q:\n%s", want, stdout)
 		}
@@ -348,95 +308,16 @@ func TestMCPInitializeIncludesInstructions(t *testing.T) {
 	}
 }
 
-func TestMCPAdvertisedControlsFollowServerPolicy(t *testing.T) {
-	app, _, _ := testApp(t, "")
-	for _, opts := range []Options{defaultOptions(), mcpServeOptions(t, "--allow-live"), mcpServeOptions(t, "--tools", "api-keys"), mcpServeOptions(t, "--tools", "api-keys", "--allow-live")} {
-		tools, _ := mcpListedTools(t, app, opts, latestMCPProtocolVersion)
-		wantLive := mcpPolicyFromOptions(opts).allowLive
-		for _, tool := range tools {
-			name := tool["name"].(string)
-			if strings.HasPrefix(name, "flint_") && name != "flint_read" && name != "flint_write" {
-				continue
-			}
-			props := lookupPathValue(tool, "inputSchema.properties").(map[string]any)
-			if _, ok := props["live"]; ok != wantLive {
-				t.Errorf("%s live=%v want=%v", name, ok, wantLive)
-			}
-			if _, ok := props["_flint"]; ok {
-				t.Errorf("%s exposes _flint", name)
-			}
-		}
-	}
-}
-
-func TestMCPControlsAllHaveDescriptions(t *testing.T) {
-	app, _, _ := testApp(t, "")
-	tools, _ := mcpListedTools(t, app, mcpServeOptions(t, "--allow-live", "--allow-destructive"), latestMCPProtocolVersion)
-	for _, tool := range tools {
-		props := lookupPathValue(tool, "inputSchema.properties").(map[string]any)
-		for name, raw := range props {
-			if strings.TrimSpace(fmt.Sprint(raw.(map[string]any)["description"])) == "" {
-				t.Errorf("%s %s has no description", tool["name"], name)
-			}
-		}
-	}
-}
-
-func TestMCPToolAnnotationsReflectSafety(t *testing.T) {
-	app, _, _ := testApp(t, "")
-	byName := map[string]map[string]any{}
-	for _, tool := range app.mcpAllTools() {
-		annotations := mcpToolAnnotations(tool)
-		annotations["title"] = mcpToolTitle(tool)
-		byName[tool.CanonicalName] = annotations
-	}
-	for _, test := range []struct {
-		name                                     string
-		readOnly, destructive, idempotent, world bool
-	}{
-		{"refunds.create", false, true, false, true},
-		{"gift-cards.cash-out", false, true, false, true},
-		{"partner-apps.rotate-secret", false, true, false, true},
-		{"customer-sessions.revoke", false, true, false, true},
-		{"customers.list", true, false, true, true},
-		{"history", true, false, true, false},
-		{"history.clear", false, true, true, false},
-		{"listen", false, false, false, true},
-		{"doctor", true, false, true, true},
-		// Deleting again leaves the resource deleted.
-		{"customers.addresses.delete", false, true, true, true},
-		{"webhook-endpoints.delete", false, true, true, true},
-	} {
-		annotations, ok := byName[test.name]
-		if !ok {
-			t.Fatalf("tool %s missing", test.name)
-		}
-		got := []any{annotations["readOnlyHint"], annotations["destructiveHint"], annotations["idempotentHint"], annotations["openWorldHint"]}
-		want := []any{test.readOnly, test.destructive, test.idempotent, test.world}
-		if fmt.Sprint(got) != fmt.Sprint(want) {
-			t.Errorf("%s annotations = %v, want %v", test.name, got, want)
-		}
-		if title, _ := annotations["title"].(string); title == "" {
-			t.Errorf("%s has no annotation title", test.name)
-		}
-	}
-	for _, tool := range app.Registry.Commands {
-		if mcpCommandExposed(tool) && tool.Sensitive && byName[tool.CanonicalName]["destructiveHint"] != true {
-			t.Errorf("sensitive tool %s is not marked destructive", tool.CanonicalName)
-		}
-	}
-}
-
-func TestMCPHistoryClearIsASeparateTool(t *testing.T) {
+func TestMCPHistoryClearIsASeparateOperation(t *testing.T) {
 	app, _, _ := testApp(t, "")
 	if err := validateMCPArguments(mustMCPTool(t, app, "history"), map[string]any{"clear": true}); err == nil {
 		t.Fatal("history tool still accepts clear")
 	}
-	result := mcpCall(t, app, mcpAllToolsOptions(t), "history_clear", map[string]any{})
+	result := mcpCall(t, app, mcpServeOptions(t), "history.clear", map[string]any{})
 	if result["isError"] != true || !strings.Contains(mcpResultText(result), "CONFIRMATION_REQUIRED") {
 		t.Fatalf("history.clear without confirmation = %#v", result)
 	}
-	result = mcpCall(t, app, mcpAllToolsOptions(t), "history_clear", map[string]any{"_flint": map[string]any{"confirm": true}})
+	result = mcpCall(t, app, mcpServeOptions(t), "history.clear", map[string]any{"_flint": map[string]any{"confirm": true}})
 	if result["isError"] == true {
 		t.Fatalf("history.clear with confirmation failed: %s", mcpResultText(result))
 	}
@@ -444,10 +325,8 @@ func TestMCPHistoryClearIsASeparateTool(t *testing.T) {
 
 func mustMCPTool(t *testing.T, app *App, name string) *Command {
 	t.Helper()
-	for _, tool := range app.mcpAllTools() {
-		if tool.CanonicalName == name || tool.CanonicalName == mcpCanonicalToolName(name) || mcpToolName(tool.CanonicalName) == name {
-			return tool
-		}
+	if cmd, ok := app.mcpCommand(name); ok {
+		return cmd
 	}
 	t.Fatalf("tool %s missing", name)
 	return nil
@@ -474,11 +353,11 @@ func TestMCPHelpWithoutTopicIsAShortIndex(t *testing.T) {
 func TestMCPAgentsCannotSelfAuthorizeLive(t *testing.T) {
 	server, api := newMCPTestAPI(t, "sandbox")
 	app, _, _ := testApp(t, server.URL)
-	result := mcpCall(t, app, mcpAllToolsOptions(t), "api-keys_revoke", map[string]any{"api_key_id": "key_123", "_flint": map[string]any{"live": true}})
+	result := mcpCall(t, app, mcpServeOptions(t), "api-keys.revoke", map[string]any{"api_key_id": "key_123", "_flint": map[string]any{"live": true}})
 	if result["isError"] != true || !strings.Contains(mcpResultText(result), "live is not an available control") {
 		t.Fatal(mcpResultText(result))
 	}
-	result = mcpCall(t, app, mcpAllToolsOptions(t), "api-keys_revoke", map[string]any{"api_key_id": "key_123", "_flint": map[string]any{"confirm": true}})
+	result = mcpCall(t, app, mcpServeOptions(t), "api-keys.revoke", map[string]any{"api_key_id": "key_123", "_flint": map[string]any{"confirm": true}})
 	if result["isError"] == true || len(api.seen()) != 1 {
 		t.Fatalf("sandbox agent confirmation: result=%v requests=%v", result, api.seen())
 	}
@@ -548,11 +427,11 @@ func TestMCPSandboxResultsReportEnvironment(t *testing.T) {
 func TestMCPSandboxConfirmationWithoutElicitation(t *testing.T) {
 	server, api := newMCPTestAPI(t, "sandbox")
 	app, _, _ := testApp(t, server.URL)
-	result := mcpCall(t, app, mcpAllToolsOptions(t), "api_keys_revoke", map[string]any{"api_key_id": "key_123"})
+	result := mcpCall(t, app, mcpServeOptions(t), "api-keys.revoke", map[string]any{"api_key_id": "key_123"})
 	if result["isError"] != true || !strings.Contains(mcpResultText(result), "CONFIRMATION_REQUIRED") || len(api.seen()) != 0 {
 		t.Fatalf("unconfirmed call: result=%v requests=%v", result, api.seen())
 	}
-	confirmed := mcpCall(t, app, mcpAllToolsOptions(t), "api_keys_revoke", map[string]any{"api_key_id": "key_123", "_flint": map[string]any{"confirm": true}})
+	confirmed := mcpCall(t, app, mcpServeOptions(t), "api-keys.revoke", map[string]any{"api_key_id": "key_123", "_flint": map[string]any{"confirm": true}})
 	if confirmed["isError"] == true || len(api.seen()) != 1 || api.seen()[0] != "POST /v1/api-keys/key_123/revoke" {
 		t.Fatalf("confirmed call: result=%v requests=%v", confirmed, api.seen())
 	}
@@ -681,7 +560,7 @@ func TestMCPJSONRPCFraming(t *testing.T) {
 	conn := startMCPTestConn(t, app, defaultOptions())
 	conn.initialize(`{}`)
 	// A request without an id is a notification: no response, not executed.
-	conn.send(`{"jsonrpc":"2.0","method":"tools/call","params":{"name":"version"}}`)
+	conn.send(`{"jsonrpc":"2.0","method":"tools/call","params":{"name":"flint_read","arguments":{"operation":"version"}}}`)
 	conn.send(`{"jsonrpc":"2.0","id":"n1","method":"notifications/initialized"}`)
 	if message := conn.next(); message["id"] != "n1" || fmt.Sprint(lookupPathValue(message, "error.code")) != "-32601" {
 		t.Fatalf("notification with id = %#v", message)
@@ -726,9 +605,9 @@ func TestMCPElicitsHumanConfirmation(t *testing.T) {
 			server, api := newMCPTestAPI(t, "live")
 			app, _, _ := testApp(t, server.URL)
 			t.Setenv("FLINT_API_KEY", "flint_live_test")
-			conn := startMCPTestConn(t, app, mcpAllToolsOptions(t, "--allow-live"))
+			conn := startMCPTestConn(t, app, mcpServeOptions(t, "--allow-live"))
 			conn.initialize(`{"elicitation":{}}`)
-			conn.send(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"api_keys_revoke","arguments":{"api_key_id":"key_123","confirm":true,"live":true}}}`)
+			conn.send(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"flint_write","arguments":{"operation":"api-keys.revoke","arguments":{"api_key_id":"key_123"},"confirm":true,"live":true}}}`)
 			request := conn.next()
 			if request["method"] != "elicitation/create" || request["id"] == nil {
 				t.Fatalf("expected elicitation request, got %#v", request)

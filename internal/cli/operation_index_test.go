@@ -25,7 +25,7 @@ func TestOperationIndexClassification(t *testing.T) {
 			continue
 		}
 		counts[entry.Audience]++
-		if strings.Contains(entry.ID, "_") || len(opindex.ToolName(entry.ID)) > 52 {
+		if strings.Contains(entry.ID, "_") {
 			t.Errorf("invalid name %s", entry.ID)
 		}
 		if entry.MCP && credential.Allows(entry) {

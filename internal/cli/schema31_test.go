@@ -66,7 +66,7 @@ func TestSchemaExportsRelocateNativeNullReferences(t *testing.T) {
 		t.Fatalf("version = %s", doc.OpenAPI)
 	}
 	command, _ := NewRegistry().ByName("refunds.get")
-	schema, schemaErr := schemaForCommand(command, false)
+	schema, schemaErr := commandSchema(command, false)
 	if schemaErr != nil {
 		t.Fatal(schemaErr)
 	}

@@ -152,6 +152,7 @@ func (c policyCase) observe(t *testing.T, template *App) string {
 	}
 	clock := time.Now()
 	app.Now = func() time.Time { return clock }
+	primary := ""
 	run := func(credential, env string, scopes []string, omit string) policyResult {
 		t.Helper()
 		clock = clock.Add(time.Hour) // let the previous auth-context cache expire
@@ -165,7 +166,10 @@ func (c policyCase) observe(t *testing.T, template *App) string {
 		t.Setenv("FLINT_API_KEY", apiKey)
 		t.Setenv("FLINT_ACCESS_TOKEN", token)
 		args := slices.Clone(c.args)
-		if env == "live" && omit != "--live" && !strings.HasSuffix(c.name, "/oauth/authorize test") {
+		// Keep confirmation probes independent of the acknowledgement.
+		// Buyer routes cannot verify either the token or the mock mode.
+		acknowledge := env == "live" || env == "unverified" && primary != "" || env == "sandbox" && credential != "key" && credential != ""
+		if acknowledge && omit != "--live" && !strings.HasSuffix(c.name, "/oauth/authorize test") {
 			args = append(args, "--live")
 		}
 		if c.write && omit != "--confirm" {
@@ -186,7 +190,11 @@ func (c policyCase) observe(t *testing.T, template *App) string {
 				if env == "unverified" {
 					return outcomeResponse(401, "req_auth", `{"error":{"code":"INVALID_TOKEN","message":"not introspectable"}}`), nil
 				}
-				return outcomeResponse(200, "req_auth", fmt.Sprintf(`{"data":{"auth_type":"api_key","api_key_id":"key_active","merchant_id":"mer_fixture","sandbox_id":"test_fixture","environment":%q,"scopes":%s}}`, env, jsonString(t, scopes))), nil
+				authType := "api_key"
+				if credential == "fcat_fixture" {
+					authType = "cli_login"
+				}
+				return outcomeResponse(200, "req_auth", fmt.Sprintf(`{"data":{"auth_type":%q,"api_key_id":"key_active","merchant_id":"mer_fixture","sandbox_id":"test_fixture","environment":%q,"scopes":%s}}`, authType, env, jsonString(t, scopes))), nil
 			}
 			if k := r.Header.Get("Idempotency-Key"); k != "" {
 				got.key = "generated"
@@ -251,15 +259,18 @@ func (c policyCase) observe(t *testing.T, template *App) string {
 		}
 		return got
 	}
-	var accepted []string
+	var accepted, refused []string
 	var success policyResult
-	primary := ""
 	for _, cred := range []struct{ name, token string }{
 		{"key", "key"}, {"login", "fcat_fixture"}, {"workload", "fwat_fixture"}, {"partner", "fpat_fixture"},
 		{"customer", "flint_cses_fixture"}, {"checkout", "ckat_v1.fixture"}, {"opaque", "opaque"}, {"anonymous", ""},
 	} {
 		r := run(cred.token, "live", all, "")
-		if r.code != "ok" || !r.authorized && cred.token != "" {
+		if r.code != "ok" {
+			refused = append(refused, cred.name+"="+r.code)
+			continue
+		}
+		if !r.authorized && cred.token != "" {
 			continue
 		}
 		if len(accepted) == 0 {
@@ -312,5 +323,13 @@ func (c policyCase) observe(t *testing.T, template *App) string {
 			}
 		}
 	}
-	return strings.Join([]string{c.name, strings.Join(success.requests, " > "), key, live.code, sandbox.code, unverified.code, ack.code, strings.Join(accepted, ","), scopes}, "\t")
+	if c.name == "refunds.create" || c.name == "api POST /v1/refunds" {
+		partner := run("fpat_fixture", "live", all, "--confirm")
+		login := run("fcat_fixture", "live", []string{"commerce.refunds.read"}, "")
+		refused = append(refused, "partner-no-confirm="+partner.code, "login-read-only="+login.code)
+	}
+	if len(refused) == 0 {
+		refused = append(refused, "none")
+	}
+	return strings.Join([]string{c.name, strings.Join(success.requests, " > "), key, live.code, sandbox.code, unverified.code, ack.code, strings.Join(accepted, ","), scopes, strings.Join(refused, ",")}, "\t")
 }

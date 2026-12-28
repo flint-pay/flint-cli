@@ -116,6 +116,15 @@ func argumentValues(arg Arg, opts Options) []string {
 
 func validateArgumentValues(cmd *Command, opts *Options) *CLIError {
 	for _, arg := range cmd.Arguments {
+		// Reject removed references during parsing, before authentication or
+		// any preparatory reads (including array edits and payment lookup).
+		if arg.IDPrefix != "" || isPublicResourceID(strings.TrimSuffix(arg.Name, "s")) || cmd.OperationID == "payOrder" && arg.Name == "payment_source_token" {
+			for _, value := range argumentValues(arg, *opts) {
+				if strings.HasPrefix(strings.TrimSpace(value), "@last") {
+					return usageError("HISTORY_REFERENCE_REMOVED", "History references such as @last are no longer supported. Pass the resource ID instead. Run flint history to list recent IDs.", arg.Name)
+				}
+			}
+		}
 		if len(arg.Enum) == 0 || cmd.CanonicalName == "listen" && arg.Name == "event_type" {
 			continue
 		}
@@ -223,12 +232,5 @@ func printArgumentHelp(w io.Writer, cmd *Command, arg Arg) {
 		} else {
 			fmt.Fprintln(w, "    Repeat this flag for multiple values.")
 		}
-	}
-	if arg.AcceptsHistoryRef {
-		ref := "@last"
-		if arg.IDPrefix != "" {
-			ref += "." + strings.TrimSuffix(arg.IDPrefix, "_")
-		}
-		fmt.Fprintln(w, "    Accepts "+ref+" for the most recent resource this profile created or changed.")
 	}
 }

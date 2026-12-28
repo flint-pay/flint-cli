@@ -251,12 +251,8 @@ func TestConfigSafetyMCPForceCannotReplaceGuards(t *testing.T) {
 	if err != nil || string(current) != string(raw) {
 		t.Fatal("MCP replaced guards", err)
 	}
-	cmd, _ := app.Registry.ByName("init")
-	schema, e := schemaForMCPTool(cmd, mcpPolicy{})
-	if e != nil {
-		t.Fatal(e)
-	}
-	if _, ok := schema["properties"].(map[string]any)["force"]; ok {
+	description := discoveryData(t, app, app.mcpPolicy(defaultOptions()), "flint_describe", map[string]any{"operation": "init"})
+	if discoveryFields(t, description["arguments"])["force"] != nil {
 		t.Fatal("MCP advertises force")
 	}
 }

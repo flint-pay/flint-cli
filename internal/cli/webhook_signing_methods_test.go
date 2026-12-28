@@ -208,7 +208,7 @@ func testSigningMethodMCPValidation(t *testing.T, family signingMethodFamily, ac
 
 func TestWebhookCreateOutputSchemaAllowsAbsentSecret(t *testing.T) {
 	cmd, _ := NewRegistry().ByName("webhook-endpoints.create")
-	schema, err := schemaForCommand(cmd, false)
+	schema, err := commandSchema(cmd, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +238,7 @@ func TestWebhookCreateOutputSchemaAllowsAbsentSecret(t *testing.T) {
 
 func TestDeliveryRateCallbackCreateOutputSchemaAllowsAbsentSecret(t *testing.T) {
 	cmd, _ := NewRegistry().ByName("delivery-rate-callbacks.create")
-	schema, err := schemaForCommand(cmd, false)
+	schema, err := commandSchema(cmd, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,7 +293,7 @@ func TestDeliveryRateCallbackRotateSecretRequest(t *testing.T) {
 	}
 }
 
-func TestSigningHelpAndMCPDescriptions(t *testing.T) {
+func TestSigningHelp(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		wants []string
@@ -327,24 +327,6 @@ func TestSigningHelpAndMCPDescriptions(t *testing.T) {
 		for _, want := range tc.wants {
 			if !strings.Contains(out.String(), want) {
 				t.Errorf("%s help lacks %q: %s", tc.name, want, out)
-			}
-		}
-	}
-	for name, wants := range map[string][]string{
-		"webhook-endpoints.create":              {"signing_methods defaults to [jwt]", "Authorization: Bearer <token>", "Flint's JWKS", "save it if present"},
-		"webhook-endpoints.update":              {"replaces the set", "409 ACTION_NOT_ALLOWED with reason secret_not_issued", "expected_version is required when sending", "signing_methods"},
-		"webhook-endpoints.rotate-secret":       {"issue the first one and enable hmac"},
-		"delivery-rate-callbacks.create":        {"signing_methods defaults to [jwt]", "Authorization: Bearer <token>", "aud set to the delivery_rate_callback_id", "save them if present"},
-		"delivery-rate-callbacks.update":        {"replaces the set", "409 ACTION_NOT_ALLOWED with reason secret_not_issued", "expected_version is required when sending", "signing_methods"},
-		"delivery-rate-callbacks.rotate-secret": {"delivery_rate_callback_signing_key_id once"},
-		"listen":                                {"JWT", "at-least-once", "webhook_endpoint_id", "sandbox JWT endpoint"},
-	} {
-		cmd, _ := NewRegistry().ByName(name)
-		schema, _ := schemaForMCPTool(cmd, mcpPolicy{})
-		description := mcpToolDescription(cmd, schema)
-		for _, want := range wants {
-			if !strings.Contains(description, want) {
-				t.Errorf("%s MCP description lacks %q: %s", name, want, description)
 			}
 		}
 	}

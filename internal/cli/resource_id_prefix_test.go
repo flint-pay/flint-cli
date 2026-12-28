@@ -74,7 +74,7 @@ func TestPaymentAttemptArgumentsUseTheirOwnPrefixes(t *testing.T) {
 			for _, argument := range publicAPIArguments("", operation) {
 				if argument.Name == scenario.argument {
 					found = true
-					if argument.IDPrefix != scenario.prefix || !argument.AcceptsHistoryRef {
+					if argument.IDPrefix != scenario.prefix {
 						t.Fatalf("argument = %#v", argument)
 					}
 				}

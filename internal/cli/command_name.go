@@ -122,7 +122,7 @@ func operationReturnsArray(doc *openAPIDocument, operation openAPIOperation) boo
 }
 
 func validateCommandNames(commands []*Command) error {
-	names, tools := map[string]*Command{}, map[string]*Command{}
+	names := map[string]*Command{}
 	reserved := map[string]bool{}
 	for _, name := range []string{"api", "completion", "auth", "config", "context", "doctor", "help", "history", "init", "listen", "login", "logout", "mcp", "reauth", "schema", "signup", "support", "trigger", "upgrade", "version", "whoami"} {
 		reserved[name] = true
@@ -138,14 +138,6 @@ func validateCommandNames(commands []*Command) error {
 			return fmt.Errorf("command name collision %s: %s and %s", command.Name, other.OperationID, command.OperationID)
 		}
 		names[command.Name] = command
-		tool := mcpToolName(command.Name)
-		if other := tools[tool]; other != nil {
-			return fmt.Errorf("MCP name collision %s: %s and %s", tool, other.OperationID, command.OperationID)
-		}
-		tools[tool] = command
-		if len(tool) > 64 {
-			return fmt.Errorf("MCP name exceeds 64 characters: %s (%s)", tool, command.OperationID)
-		}
 		words := strings.Split(command.Name, ".")
 		if reserved[words[0]] {
 			return fmt.Errorf("reserved command word %s (%s)", words[0], command.OperationID)

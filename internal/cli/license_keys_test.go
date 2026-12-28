@@ -236,7 +236,7 @@ func TestLicenseKeyMCPGuardAndRedaction(t *testing.T) {
 			t.Fatal(err)
 		}
 		classification, ok := entry.Lookup(operation)
-		if !ok || !classification.ConfirmRequired() || !strings.Contains(mcpBaseDescription(cmd), "private") {
+		if !ok || !classification.ConfirmRequired() || !strings.Contains(licenseKeyMCPDescription(cmd.OperationID), "private") {
 			t.Fatalf("%s lacks secret-handling metadata", operation)
 		}
 	}

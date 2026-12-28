@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	apispec "github.com/flint-pay/flint-cli/internal/spec"
@@ -70,11 +70,6 @@ func TestRegistryContract(t *testing.T) {
 				t.Errorf("%s sensitive=%t, want %t from route class %q", cmd.Name, cmd.Sensitive, wantSensitive, operation.FlintRouteClass)
 			}
 		}
-		for _, arg := range cmd.Arguments {
-			if arg.IDPrefix != "" && !arg.AcceptsHistoryRef {
-				t.Errorf("%s %s does not accept history references", cmd.Name, arg.Name)
-			}
-		}
 		metadata := strings.ToLower(cmd.Name + " " + cmd.Description + " " + strings.Join(cmd.Examples, " "))
 		// Verbatim request examples retain public provider-qualified fields.
 		if strings.Contains(strings.ToLower(cmd.Name+" "+cmd.Description), "stripe") {
@@ -83,10 +78,10 @@ func TestRegistryContract(t *testing.T) {
 		if strings.Contains(metadata, "\u2014") {
 			t.Errorf("%s contains an em dash", cmd.Name)
 		}
-		if _, e := schemaForCommand(cmd, true); e != nil {
+		if _, e := commandSchema(cmd, true); e != nil {
 			t.Errorf("%s input schema: %v", cmd.Name, e)
 		}
-		if _, e := schemaForCommand(cmd, false); e != nil {
+		if _, e := commandSchema(cmd, false); e != nil {
 			t.Errorf("%s output schema: %v", cmd.Name, e)
 		}
 	}
@@ -485,29 +480,27 @@ func TestClientDryRunPerformsNoNetworkRequest(t *testing.T) {
 	}
 }
 
-func TestHistoryReferenceResolvesBeforeRequest(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/v1/auth-context" {
-			fmt.Fprint(w, authContextJSON("sandbox"))
-			return
+func TestRemovedHistoryReferencesFailBeforeAnyRequest(t *testing.T) {
+	app, out, _ := testApp(t, "http://127.0.0.1:1")
+	app.HTTPClient = &http.Client{Transport: listenRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		t.Fatalf("unexpected request to %s", r.URL.Path)
+		return nil, nil
+	})}
+	for _, args := range [][]string{
+		{"orders", "get", "@last"},
+		{"resource-timelines", "get", "@last.pi"},
+		{"orders", "list", "--order-id", "ord_explicit,@last.ord"},
+		{"refunds", "create", "--payment-intent-id=@last.pi"},
+		{"payment-links", "update", "pl_test", "--add-delivery-method-ids", "@last.dmet"},
+		{"orders", "pay", "ord_test", "--payment-source-token", "@last.pi=pm_fixture"},
+		{"listen", "--webhook-endpoint-id", "@last.whep"},
+		{"listen", "--cursor", "@last"},
+		{"license-key-pools", "add-keys", "@last", "--file", "keys.csv"},
+	} {
+		exit, body := runJSON(t, app, out, args...)
+		if exit != ExitUsage || lookupPathValue(body, "error.code") != "HISTORY_REFERENCE_REMOVED" || !strings.Contains(out.String(), "Pass the resource ID") {
+			t.Errorf("%v: exit=%d %s", args, exit, out)
 		}
-		if r.URL.Path != "/v1/orders/ord_123" {
-			t.Errorf("resolved path=%s", r.URL.Path)
-		}
-		fmt.Fprint(w, `{"data":{"order":{"order_id":"ord_123","status":"open"}}}`)
-	}))
-	defer server.Close()
-	app, stdout, stderr := testApp(t, server.URL)
-	if err := app.saveHistory(History{Entries: []HistoryEntry{{
-		ID: "ord_123", ResourceType: "order", Command: "orders.create",
-		Profile: "default", Environment: "sandbox", MerchantID: "mer_123", SandboxID: "test_123", CreatedAt: time.Now(),
-	}}}); err != nil {
-		t.Fatal(err)
-	}
-	exit := app.Run([]string{"orders", "get", "@last", "--output", "json"})
-	if exit != 0 {
-		t.Fatalf("exit=%d stdout=%s stderr=%s", exit, stdout, stderr)
 	}
 }
 
@@ -539,25 +532,28 @@ func TestWaitBoundPrintsLastResourceAndExitSix(t *testing.T) {
 }
 
 func TestWaitBoundCapsTheFirstResourceRequest(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/v1/auth-context" {
-			fmt.Fprint(w, authContextJSON("sandbox"))
-			return
+	app, stdout, stderr := testApp(t, "http://127.0.0.1:1")
+	synctest.Test(t, func(t *testing.T) {
+		reads := 0
+		app.HTTPClient = &http.Client{Transport: listenRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			switch r.URL.Path {
+			case "/v1/auth-context":
+				return outcomeResponse(200, "req_auth", authContextJSON("sandbox")), nil
+			case "/v1/payment-intents/pi_123":
+				reads++
+				<-r.Context().Done()
+				return nil, r.Context().Err()
+			default:
+				t.Fatalf("unexpected request: %s", r.URL.Path)
+				return nil, nil
+			}
+		})}
+		started := time.Now()
+		exit := app.Run([]string{"payment-intents", "get", "pi_123", "--wait-for", "status=succeeded", "--for", "25ms", "--timeout", "1s", "--output", "json"})
+		if elapsed := time.Since(started); exit != ExitWait || reads != 1 || elapsed != 25*time.Millisecond {
+			t.Fatalf("exit=%d reads=%d elapsed=%s stdout=%s stderr=%s", exit, reads, elapsed, stdout, stderr)
 		}
-		<-r.Context().Done()
-	}))
-	defer server.Close()
-
-	app, stdout, stderr := testApp(t, server.URL)
-	started := time.Now()
-	exit := app.Run([]string{"payment-intents", "get", "pi_123", "--wait-for", "status=succeeded", "--for", "25ms", "--timeout", "1s", "--output", "json"})
-	if exit != ExitWait {
-		t.Fatalf("exit=%d stdout=%s stderr=%s", exit, stdout, stderr)
-	}
-	if elapsed := time.Since(started); elapsed > 300*time.Millisecond {
-		t.Fatalf("first wait request exceeded the 25ms wait bound: %s", elapsed)
-	}
+	})
 }
 
 func TestUnknownCommandReturnsCanonicalSuggestions(t *testing.T) {
@@ -587,84 +583,9 @@ func TestUnknownCommandReturnsCanonicalSuggestions(t *testing.T) {
 	}
 }
 
-func TestMCPToolsMatchCanonicalRegistryAndInputSchemas(t *testing.T) {
-	app, _, _ := testApp(t, "")
-	response := app.handleMCP(jsonRPCRequest{JSONRPC: "2.0", ID: 1, Method: "tools/list"}, mcpAllToolsOptions(t))
-	result := response["result"].(map[string]any)
-	tools := result["tools"].([]map[string]any)
-	byName := map[string]map[string]any{}
-	for _, tool := range tools {
-		byName[tool["name"].(string)] = tool
-		// Output schemas are fetched on demand with schema_output; embedding
-		// them made tools/list about 19 MB.
-		if _, ok := tool["outputSchema"]; ok {
-			t.Errorf("MCP tool %s must not embed an outputSchema", tool["name"])
-		}
-		inputSchema, ok := tool["inputSchema"].(map[string]any)
-		if !ok || inputSchema["type"] != "object" {
-			t.Errorf("MCP tool %s must advertise inputSchema.type object, got %#v", tool["name"], inputSchema["type"])
-		}
-	}
-	policy := app.mcpPolicy(mcpAllToolsOptions(t))
-	index, err := app.mcpOperationIndex(policy)
-	if err != nil {
-		t.Fatal(err)
-	}
-	policy.index = index
-	want := 3
-	for _, cmd := range app.mcpTools(policy) {
-		if cmd.CanonicalName != "history.clear" && !mcpCommandExposed(cmd) {
-			t.Errorf("MCP exposes non-canonical command %s", cmd.CanonicalName)
-		}
-		want++
-		tool, ok := byName[mcpToolName(cmd.CanonicalName)]
-		if !ok {
-			t.Errorf("canonical command %s is missing from MCP", cmd.CanonicalName)
-			continue
-		}
-		schema, schemaErr := schemaForMCPTool(cmd, policy)
-		if schemaErr != nil {
-			t.Fatal(schemaErr)
-		}
-		if fmt.Sprint(tool["inputSchema"]) != fmt.Sprint(schema) {
-			t.Errorf("MCP schema differs for %s", cmd.CanonicalName)
-		}
-		annotations, ok := tool["annotations"].(map[string]any)
-		if !ok {
-			t.Fatalf("MCP annotations missing for %s", cmd.CanonicalName)
-		}
-		annotations = maps.Clone(annotations)
-		// Compare effective protocol values, including omitted defaults.
-		for name, value := range map[string]any{"readOnlyHint": false, "idempotentHint": false, "openWorldHint": true} {
-			if _, present := annotations[name]; !present {
-				annotations[name] = value
-			}
-		}
-		if _, present := annotations["title"]; !present {
-			annotations["title"] = tool["title"]
-		}
-		expected := mcpToolAnnotations(cmd)
-		entry, _ := index.Lookup(cmd.CanonicalName)
-		expected["title"] = entry.Title
-		expected["readOnlyHint"] = entry.Kind == "read"
-		expected["destructiveHint"] = entry.Kind == "write" && entry.Irreversible
-		expected["idempotentHint"] = entry.Kind == "read" || entry.Method == "PUT" || entry.Method == "DELETE" || entry.Idempotency == "required"
-		if fmt.Sprint(annotations) != fmt.Sprint(expected) {
-			t.Errorf("MCP annotations differ for %s: %#v", cmd.CanonicalName, tool["annotations"])
-		}
-	}
-
-	if len(tools) != want {
-		t.Fatalf("MCP tools=%d, want %d", len(tools), want)
-	}
-	if _, exists := byName["payment-intents.create"]; exists {
-		t.Fatal("MCP exposed an alias as a separate tool")
-	}
-}
-
 func TestMCPCallUsesJSONEnvelope(t *testing.T) {
 	app, _, _ := testApp(t, "")
-	response := app.handleMCP(jsonRPCRequest{JSONRPC: "2.0", ID: 1, Method: "tools/call", Params: map[string]any{"name": "version", "arguments": map[string]any{}}}, mcpAllToolsOptions(t))
+	response := app.handleMCP(jsonRPCRequest{JSONRPC: "2.0", ID: 1, Method: "tools/call", Params: map[string]any{"name": "flint_read", "arguments": map[string]any{"operation": "version"}}}, mcpServeOptions(t))
 	result := response["result"].(map[string]any)
 	if result["isError"] == true {
 		t.Fatalf("MCP call failed: %#v", result)
@@ -690,9 +611,8 @@ func TestMCPCallRejectsArgumentsOutsideAdvertisedSchema(t *testing.T) {
 	}
 	for _, arguments := range tests {
 		response := app.handleMCP(jsonRPCRequest{JSONRPC: "2.0", ID: 1, Method: "tools/call", Params: map[string]any{
-			"name":      "version",
-			"arguments": arguments,
-		}}, mcpAllToolsOptions(t))
+			"name": "flint_read", "arguments": map[string]any{"operation": "version", "arguments": arguments},
+		}}, mcpServeOptions(t))
 		result := response["result"].(map[string]any)
 		if result["isError"] != true {
 			t.Fatalf("MCP accepted out-of-schema arguments %#v: %#v", arguments, result)
@@ -1090,8 +1010,8 @@ func TestInitPrintsGoldenPathsInCanonicalOrder(t *testing.T) {
 	if commerce < 0 || hosted <= commerce || standalone <= hosted {
 		t.Fatalf("golden paths are out of order: %s", stdout)
 	}
-	if !strings.Contains(stdout.String(), `flint payment-intents create --amount 2500 --currency USD --payment-option card`) {
-		t.Fatalf("standalone golden path is not runnable: %s", stdout)
+	if strings.Contains(stdout.String(), "--live") {
+		t.Fatalf("sandbox next steps include --live: %s", stdout)
 	}
 }
 
@@ -1327,7 +1247,7 @@ func TestPayOrderActionInputAndTokenShortcut(t *testing.T) {
 			}
 		})
 	}
-	schema, err := schemaForCommand(command, true)
+	schema, err := commandSchema(command, true)
 	if err != nil {
 		t.Fatal(err)
 	}

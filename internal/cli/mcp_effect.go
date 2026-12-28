@@ -204,7 +204,7 @@ func mcpOwnIDField(cmd *Command) string {
 	if runtimeOutputSchema(cmd) {
 		return ""
 	}
-	schema, e := schemaForCommand(cmd, false)
+	schema, e := commandSchema(cmd, false)
 	if e != nil {
 		return ""
 	}

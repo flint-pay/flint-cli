@@ -67,6 +67,9 @@ func TestBuiltCLIExecutesEveryRemoteCommand(t *testing.T) {
 			defer server.Close()
 
 			canonicalArgs := builtRemoteInvocation(command)
+			if accessToken != "" {
+				canonicalArgs = append(canonicalArgs, "--live")
+			}
 			input := builtInputBody(t, bin, command)
 			canonicalExit, canonicalStdout, canonicalStderr := runBuiltCLI(
 				t, bin, canonicalArgs, apiKey, accessToken, server.URL, input,

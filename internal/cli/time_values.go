@@ -106,13 +106,10 @@ func (a *App) reportingTimezone(ctx context.Context, opts Options, resolved Reso
 	if err != nil {
 		return time.UTC, fallback
 	}
-	zone, ok := lookupPath(response.Value, "data.timezone")
-	if !ok {
-		return time.UTC, "Your account has no timezone; using UTC. Set it with flint merchant update --timezone IANA_ZONE using a live context, or in the Dashboard."
-	}
-	name, ok := zone.(string)
-	if !ok || name == "" {
-		return time.UTC, "Your account has no timezone; using UTC. Set it with flint merchant update --timezone IANA_ZONE using a live context, or in the Dashboard."
+	zone, _ := lookupPath(response.Value, "data.timezone")
+	name, _ := zone.(string)
+	if name == "" {
+		return time.UTC, "Your account has no timezone. Flint is using UTC. Set the timezone in the Dashboard or run flint merchant update --timezone IANA_ZONE --live with a live credential."
 	}
 	location, loadErr := time.LoadLocation(name)
 	if loadErr != nil {

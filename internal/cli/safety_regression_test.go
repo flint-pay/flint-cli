@@ -78,7 +78,7 @@ func TestMCPRawOAuthIsUnavailable(t *testing.T) {
 	}))
 	defer server.Close()
 	app, _, _ := testApp(t, server.URL)
-	response := app.handleMCP(jsonRPCRequest{JSONRPC: "2.0", ID: 1, Method: "tools/call", Params: map[string]any{"name": "api", "arguments": map[string]any{"method": "GET", "path": "/v1/oauth/authorize?mode=live", "live": true, "confirm": true}}}, mcpAllToolsOptions(t, "--allow-live", "--allow-destructive"))
+	response := app.handleMCP(jsonRPCRequest{JSONRPC: "2.0", ID: 1, Method: "tools/call", Params: map[string]any{"name": "api", "arguments": map[string]any{"method": "GET", "path": "/v1/oauth/authorize?mode=live", "live": true, "confirm": true}}}, mcpServeOptions(t, "--allow-live", "--allow-destructive"))
 	if (response["error"] == nil && lookupPathValue(response, "result.isError") != true) || calls.Load() != 0 {
 		t.Fatalf("calls=%d response=%#v", calls.Load(), response)
 	}

@@ -5,7 +5,7 @@
 - Guide: https://developers.withflintpay.com/docs/guides/cli
 - Command reference: https://developers.withflintpay.com/docs/cli
 - npm package source: [`npm/`](npm/)
-- Release notes: [0.20.3](docs/release-0.20.3.md)
+- [Migrate to 3.0.0](docs/migrating-3.0.md) · [Changelog](CHANGELOG.md)
 
 ## Install
 
@@ -104,11 +104,20 @@ flint reauth                                # change browser-approved access
 
 Manage and revoke sessions on the [CLI sessions page](https://app.withflintpay.com/developers/cli).
 
-Context selection uses `--context ID`, then a project's `.flint/config.json` `context_id` field, then the profile default. For example, `{"context_id":"ctx_development"}` pins a project. Switching changes the profile default, not a project pin. Each running command retains its starting context. Access tokens remain restricted to one context and refresh automatically. LIVE contexts are labeled in the selector and command diagnostics; selected multi-context sessions do not need `--live` on every command, while sensitive/destructive operations still require confirmation.
+Context selection uses `--context ID`, then a project's `.flint/config.json` `context_id` field, then the profile default. For example, `{"context_id":"ctx_development"}` pins a project. Switching changes the profile default, not a project pin. Each running command retains its starting context. Access tokens remain restricted to one context and refresh automatically. The selector and command diagnostics label live contexts with `LIVE`.
+
+Pass `--live` on every command that reads or changes live merchant data, including raw `flint api` requests. This applies to API keys, browser logins, and workload identities. A saved context, project file, or environment variable can't supply the flag. Commands such as `flint doctor`, `flint version`, and `flint logout` don't need it.
+
+```sh
+flint orders list --live
+flint orders get ord_123 --live
+```
+
+When Flint can't verify a token's environment, `--live` acknowledges that the command may reach live data. Pass it even for a partner app or buyer session token you expect to use in a sandbox. The flag doesn't change the token's environment or replace `--confirm`.
 
 Environment credentials (`FLINT_API_KEY`, `FLINT_ACCESS_TOKEN`, or `FLINT_WORKLOAD_IDENTITY_ID`) override configured browser-session contexts. An explicit `--context` cannot be combined with these overrides. Merchant and sandbox guards still apply.
 
-Buyer session commands require `FLINT_ACCESS_TOKEN` with the buyer credential named in their help. For example, `flint me orders list` requires a customer session secret (`flint_cses_...`); merchant API keys, saved logins, and workload identities cannot call it. Create a customer session with a merchant credential using `flint customer-sessions create --input '{"customer_id":"CUSTOMER_ID"}' --field secret`, then set `FLINT_ACCESS_TOKEN` to its secret. Checkout-only commands require a checkout session access token (`ckat_v1.`).
+Buyer session commands require `FLINT_ACCESS_TOKEN` with the buyer credential named in their help. For example, `flint me orders list --live` requires a customer session secret (`flint_cses_...`); merchant API keys, saved logins, and workload identities cannot call it. Create a customer session with a merchant credential using `flint customer-sessions create --input '{"customer_id":"CUSTOMER_ID"}' --field secret`, then set `FLINT_ACCESS_TOKEN` to its secret. Checkout-only commands require a checkout session access token (`ckat_v1.`).
 
 The CLI rejects known credential classes that a route cannot accept before credential lookup or requests, including client dry runs. Customer and checkout session credentials cannot call merchant-only commands. Unset `FLINT_ACCESS_TOKEN` to use your saved merchant login. Partner access tokens only call install-scoped operations. Select their connected merchant with `--merchant` or `FLINT_MERCHANT`. The API validates unknown access token formats.
 
@@ -119,14 +128,14 @@ If `flint context list` reports that contexts are unavailable, your existing log
 Set `FLINT_ACCESS_TOKEN` to a short-lived partner app token obtained by your backend with the app's client credential. Keep tokens out of shell history and logs. Select the connected merchant on each command:
 
 ```sh
-flint orders list --merchant mer_123
-flint orders list --merchant mer_123 --sandbox test_123
+flint orders list --merchant mer_123 --live
+flint orders list --merchant mer_123 --sandbox test_123 --live
 flint mcp serve --merchant mer_123 --sandbox test_123
 ```
 
 With a partner app token, `--merchant` sends `Flint-Merchant-Id` on every API request. `FLINT_MERCHANT`, `flint config set merchant mer_123`, and a project's `.flint/config.json` `merchant_id` use the same selection. Flags override environment, project, and profile settings in that order. `--sandbox` or `FLINT_SANDBOX` sends `Flint-Sandbox-Id`; a project `sandbox_id` also applies. Only send a sandbox with a test-mode token. A merchant-bound token can omit the merchant; the API checks any explicit selection against its binding and grant. With API keys and other credentials, these settings remain guards against the credential's own context.
 
-An MCP server without a pinned merchant accepts a top-level `merchant` control on `flint_read` and `flint_write`, or on typed operation tools. For example:
+If the MCP server has no pinned merchant, pass `merchant` alongside `operation` in `flint_read` or `flint_write`.
 
 ```json
 {"operation":"orders.list","merchant":"mer_123"}
@@ -193,8 +202,7 @@ the browser protocol for you. Flint-hosted account operations need Flint's hoste
 account sign-in and are excluded from the CLI and from MCP discovery. `trigger`
 and `completion` are CLI-owned commands; each generated command calls one route.
 
-MCP operation IDs use these same dotted command names; typed tool names replace
-every dot and hyphen with an underscore.
+MCP operation IDs use the same dotted command names.
 
 `payment-intents create --order` is removed. Use
 `payment-intents create --order-id ORDER_ID` for an order-owned payment.
@@ -348,7 +356,7 @@ Add `--dry-run=client` to validate and inspect the prepared request locally, wit
 flint products create --input product.json --dry-run=client --output json
 ```
 
-Client dry runs make no API requests. When no credential is configured, they use a sandbox context, or live with `--live`, and warn that scope, merchant-guard, and sandbox-guard checks were skipped. Configured credentials retain their environment and guard checks; an unreadable credential store still reports an error. Workload identity dry runs validate source configuration without requesting or exchanging tokens. Client dry runs do not check server permissions or server-side business rules, such as whether referenced IDs exist. Remove `--dry-run=client` to submit the create request; execution requires a credential.
+Client dry runs make no API requests and need no live acknowledgement. When no credential is configured, they use a sandbox context, or live with `--live`, and warn that scope, merchant-guard, and sandbox-guard checks were skipped. Configured credentials retain their environment and guard checks; an unreadable credential store still reports an error. Workload identity dry runs validate source configuration without requesting or exchanging tokens. Client dry runs do not check server permissions or server-side business rules, such as whether referenced IDs exist. Remove `--dry-run=client` to submit the create request; execution requires a credential.
 
 The same workflow applies to other primitives. Inspect each schema, prepare the corresponding JSON request body file, then create it:
 
@@ -463,7 +471,9 @@ Use `--output ndjson` on paginated list commands to print one resource per line 
 
 Use `--expand a,b` for documented relationships; command help lists valid expansions, and `flint schema command <name> --output json` includes an `expansions` array.
 
-`@last` and `@last.<prefix>` (for example `@last.pi`) refer to the most recent matching resource this profile created or changed. Reads do not update history. History is shared by every process using the profile; use explicit IDs when running commands in parallel. `--field`, `--select`, and `--wait-for` paths start inside the resource: use `--field email`, not `--field data.email`. On lists, paths apply to each element. Timeline NDJSON paths refer to each emitted entry. Numeric indexes (`line_items.0.name`) and metadata keys are supported. The CLI checks paths against the output schema before sending a request; an unknown field exits 2 with `UNKNOWN_OUTPUT_FIELD` and a suggestion. A mistaken `data.` prefix returns `OUTPUT_FIELD_ROOT`; webhook resources that declare their own `data` field keep it. Declared but absent or null fields render as `null`. `--select` preserves the envelope, including `next_page_token`, `request_id`, and `meta`. `--field` prints strings raw and other values as compact JSON, with one line per resource on lists. Use `--jq` to read the envelope, for example `--jq .next_page_token`.
+Run `flint history` to list recent resource IDs. Pass the ID to the next command, for example `flint orders get ord_123`. Reads leave history unchanged. Clear the list with `flint history --clear --confirm`.
+
+`--field`, `--select`, and `--wait-for` paths start inside the resource: use `--field email`, not `--field data.email`. On lists, paths apply to each element. Timeline NDJSON paths refer to each emitted entry. Numeric indexes (`line_items.0.name`) and metadata keys are supported. The CLI checks paths against the output schema before sending a request; an unknown field exits 2 with `UNKNOWN_OUTPUT_FIELD` and a suggestion. A mistaken `data.` prefix returns `OUTPUT_FIELD_ROOT`; webhook resources that declare their own `data` field keep it. Declared but absent or null fields render as `null`. `--select` preserves the envelope, including `next_page_token`, `request_id`, and `meta`. `--field` prints strings raw and other values as compact JSON, with one line per resource on lists. Use `--jq` to read the envelope, for example `--jq .next_page_token`.
 
 `FLINT_OUTPUT` accepts human, json, or ndjson (streams and paginated lists), case-insensitively. Its ndjson setting falls back to JSON for other commands; explicit `--output ndjson` requires a stream or paginated list. `FLINT_NO_INPUT` accepts `1`, `true`, `yes`, and `on`, case-insensitively. Boolean flags accept `--flag=true` and `--flag true` forms.
 
@@ -490,7 +500,7 @@ Find an operation, inspect its public arguments, then call it:
 {"name":"flint_write","arguments":{"operation":"refunds.create","arguments":{"order_id":"ord_123","refund_type":"full"},"idempotency_key":"refund-ord-123-1","dry_run":true}}
 ```
 
-The default `tools/list` result is about 6 KB, compared with about 226 KB for the 0.14 default set. Operation IDs follow CLI commands, such as `orders.list` and `delivery-quotes.create`. Read and write calls also accept space-separated command names and typed tool names. Use public JSON argument names from `flint_describe`; CLI convenience flags are unavailable over MCP. Pass execution controls such as `select`, `idempotency_key`, and `dry_run` alongside `operation`, outside `arguments`. The former `_flint` object is removed.
+Operation IDs follow CLI commands, such as `orders.list` and `delivery-quotes.create`. Read and write calls also accept space-separated command names. Use the public JSON argument names from `flint_describe`. Pass execution controls such as `select`, `idempotency_key`, and `dry_run` alongside `operation`, outside `arguments`. The former `_flint` object is removed.
 
 Successful results contain one compact JSON text block and, when needed, one notes block with the environment, notes, and warnings. No result is duplicated in `structuredContent`. Reads have a 49,152-byte cap; narrow larger results with `select`, filters, or a smaller `page_size`. MCP lists default to 10 items per page. `all: true` stops fetching as soon as the projected result exceeds the limit. Completed writes return their result with a warning if oversized.
 
@@ -524,7 +534,6 @@ Cursor and other clients that use `mcpServers`:
 ```
 
 - `--read-only` removes the write tool and refuses writes, including direct calls.
-- `--tools orders,refunds` opts into one typed tool per operation in those groups, plus search, describe, and help restricted to that scope. `--tools all` selects every available operation. `--tools default` is removed. Typed `tools/list` results stay under 50,000 bytes for `orders`, under 780,000 bytes for `all`, and under 10,000 bytes for any one tool. Typed names use lowercase letters, digits, and underscores for both dots and hyphens, such as `payment_intents_create`; old dotted or hyphenated tool names are rejected. Keep the client server name at most five characters (for example, `flint`) so prefixed names fit 64 characters. Typed mode has no `flint_read` or `flint_write` tools. Its compact schemas show two levels of fields; use `flint_describe` to open deeper objects. Calls still validate the full schema, including variant requirements. Execution controls are top-level properties, with required idempotency keys and confirmation rules shown per operation.
 - Discovery waits for a bounded startup permission lookup. Search and describe report `permission_check.status` as `pass`, `fail`, or `unknown`, and include `missing_scopes` when known. Guard mismatches provide a user-owned action to correct the intended target or credential and restart the server.
 - Credential class restricts discovery and calls. A merchant API key cannot reach buyer-session operations; a partner access token reaches only install-scoped operations. Raw `api`, `help_search`, and `schema_*` tools are removed.
 - `--allow-live` permits live credentials; each live call must also carry `live: true`. The server's profile, merchant, sandbox, mode, credential, and timeout are fixed at startup. If the saved context, profile selection, guards, or credential changes, the next tool call fails with `MCP_CONTEXT_CHANGED`; restart `flint mcp serve` to use the new selection. OAuth tokens can refresh within the same browser session and pinned context. Revoked sessions and unavailable contexts fail instead of selecting another context.
@@ -539,9 +548,13 @@ Use `dry_run: true` to validate a write without sending the write request. The p
 | Live, `--allow-destructive` | Require `--allow-live` and per-call `live: true` | Also require `confirm: true` |
 | Read-only server | Reads run under the environment rules | All writes are unavailable, including dry runs |
 
-Unverified credentials follow live confirmation rules, without the verified-live access checks. Local operations such as `history.clear` count as sandbox. Typed tools include the canonical operation ID in `_meta["com.withflintpay/operation"]` and mark sensitive operations separately. `destructiveHint` follows the contract's `x-flint-destructive` flag; the confirmation gate covers sensitive or irreversible operations.
+Unverified credentials follow live confirmation rules, without the verified-live access checks. Local operations such as `history.clear` count as sandbox.
 
 Local commands are operations reached through read or write, including `version`, read-only `doctor`, `history`, `history.clear`, and sandbox-only `trigger`. Trigger waits are capped at 60 seconds. Agents cannot change credential stores, update config, or log out through MCP.
+
+## Migrating from 2.0.0
+
+[Update scripts and MCP clients for 3.0.0](docs/migrating-3.0.md). Pass resource IDs directly, acknowledge live access on each command, and use the five MCP tools.
 
 ## Migrating from 0.18.x
 
@@ -559,7 +572,7 @@ Local commands are operations reached through read or write, including `version`
 
 ## Migrating from 0.14.x
 
-0.15.0 has two breaking redesigns. API commands and request flags now follow the API contract: 22 commands are renamed, seven aliases and the OAuth protocol commands are gone, 26 flags are renamed or removed to match their field names, and `--field`, `--select`, and `--wait-for` resolve inside the resource. Dates and calendar words such as `today` use the reporting timezone, and the terminal asks for confirmation by environment, so some sandbox commands now ask and some live commands no longer do. `flint mcp serve` exposes five discovery tools by default, with typed tools behind `--tools` and a new `--read-only` option. Project config keys are `merchant_id`, `sandbox_id`, and `context_id`, unknown config keys are errors, `flint doctor --output json` returns `data.checks`, and `flint listen` records `event_type` as an array. Releases from 0.20.1 restore upgrades from 0.14.x. If an older target release fails verification, run `npm install -g @flintpay/cli@latest` or `brew upgrade flint`. See [the 0.15.0 migration notes](docs/migrating-0.15.md) for each change with before and after forms.
+0.15.0 has two breaking redesigns. API commands and request flags now follow the API contract: 22 commands are renamed, seven aliases and the OAuth protocol commands are gone, 26 flags are renamed or removed to match their field names, and `--field`, `--select`, and `--wait-for` resolve inside the resource. Dates and calendar words such as `today` use the reporting timezone, and the terminal asks for confirmation by environment, so some sandbox commands now ask and some live commands no longer do. Version 0.15.0 introduced the five MCP tools and `--read-only`. Project config keys are `merchant_id`, `sandbox_id`, and `context_id`, unknown config keys are errors, `flint doctor --output json` returns `data.checks`, and `flint listen` records `event_type` as an array. Releases from 0.20.1 restore upgrades from 0.14.x. If an older target release fails verification, run `npm install -g @flintpay/cli@latest` or `brew upgrade flint`. See [the 0.15.0 migration notes](docs/migrating-0.15.md) for each change with before and after forms.
 
 ## Migrating from 0.13.0
 
@@ -604,7 +617,7 @@ Layout:
 | `internal/contract` | Coverage report generation. |
 | `e2e` | Tests that run the built binary against a local server. |
 
-Sandbox and live requests both use `https://api.withflintpay.com`. Browser login and saved API keys use the server where you signed in or saved the key. If you upgrade with an older API-key profile, set `FLINT_BASE_URL` to the intended server and run `flint auth import` again to save that server. Imported API keys and legacy sessions require `--live` to acknowledge production access; multi-context sessions use the selected context. Set `FLINT_BASE_URL` before signing in to a development server, using a separate profile. Saved OAuth sessions stay bound to that server and reject a conflicting URL override. A trailing `/v1` in `FLINT_BASE_URL` is stripped with a warning on stderr unless `--quiet`.
+Sandbox and live requests both use `https://api.withflintpay.com`. Browser login and saved API keys use the server where you signed in or saved the key. If you upgrade with an older API-key profile, set `FLINT_BASE_URL` to the intended server and run `flint auth import` again to save that server. Set `FLINT_BASE_URL` before signing in to a development server, using a separate profile. Saved OAuth sessions stay bound to that server and reject a conflicting URL override. A trailing `/v1` in `FLINT_BASE_URL` is stripped with a warning on stderr unless `--quiet`.
 
 `internal/spec/openapi.json` is the reviewed public API snapshot used to generate the embedded command catalog. Its source commit, export path, SHA-256, operation count, and operation-set SHA-256 are pinned in `internal/spec/provenance.json`. The CLI embeds `internal/spec/data/catalog.bin`, a versioned catalog with independently compressed command groups and snapshot pages. It verifies the catalog’s committed SHA-256 and the reviewed snapshot pin before running a command, then decodes the sections it needs. Schema inspection can recover the full snapshot. Generation and parity tests run offline. Regenerate the distribution license notices with `go generate ./cmd/flint-notices` when linked dependencies change.
 

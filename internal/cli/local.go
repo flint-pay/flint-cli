@@ -212,7 +212,7 @@ func (a *App) localConfigValidate(cmd *Command, opts Options) int {
 		if authErr != nil {
 			return a.fail(authErr, opts)
 		}
-		if intentErr := validateResolvedCredentialIntent(authContext, opts, resolved, ""); intentErr != nil {
+		if intentErr := validateResolvedCredentialIntent(authContext, opts, resolved, EnvironmentAffinityNeutral); intentErr != nil {
 			return a.fail(intentErr, opts)
 		}
 		checks = append(checks, map[string]any{"name": "credential", "status": "pass", "source": source, "environment": authContext.Environment, "merchant_id": authContext.MerchantID})
@@ -596,17 +596,9 @@ func (a *App) localSchema(cmd *Command, opts Options) int {
 	case "schema.events":
 		var e *CLIError
 		if len(opts.Positionals) == 0 {
-			var catalog map[string]any
-			catalog, e = mcpEventList()
-			if e == nil {
-				catalog["data"].(map[string]any)["next"] = "Run flint schema events <type-or-prefix> for payload schemas, for example flint schema events payment_intent."
-			}
-			value = catalog
+			value, e = eventList()
 		} else {
-			value, e = mcpEventSchemas(opts.Positionals[0])
-			if e != nil {
-				e.Message = strings.ReplaceAll(e.Message, "Call schema_events without event_type to list event types.", "Run flint schema events to list event types.")
-			}
+			value, e = eventSchemas(opts.Positionals[0])
 		}
 		if e != nil {
 			return a.fail(e, opts)
@@ -642,7 +634,7 @@ func (a *App) localSchema(cmd *Command, opts Options) int {
 				value, e = requestBodySchema(target)
 			}
 		default:
-			value, e = schemaForCommand(target, false)
+			value, e = commandSchema(target, false)
 		}
 		if e != nil {
 			return a.fail(e, opts)
@@ -784,19 +776,22 @@ func (a *App) localInit(cmd *Command, opts Options) int {
 		return a.fail(configError("CONFIG_WRITE_FAILED", writeErr.Error(), writeErr), opts)
 	}
 	checks := []map[string]any{{"name": "authentication", "status": "pass", "message": "API accepted the credential."}, {"name": "project_config", "status": "pass", "path": target, "written": written}}
-	exit := ExitOK
+	liveFlag := ""
+	if opts.Live {
+		liveFlag = " --live"
+	}
 	value := map[string]any{"data": map[string]any{
 		"checks": checks,
 		"next_steps": []map[string]string{
-			{"workflow": "commerce_order", "command": "flint orders create --input order.json"},
-			{"workflow": "hosted_checkout", "command": "flint checkout-sessions create --quick-pay-name T-shirt --amount 2500 --currency USD --open"},
-			{"workflow": "standalone_payment", "command": "flint payment-intents create --amount 2500 --currency USD --payment-option card"},
+			{"workflow": "commerce_order", "command": "flint orders create --input order.json" + liveFlag},
+			{"workflow": "hosted_checkout", "command": "flint checkout-sessions create --quick-pay-name T-shirt --amount 2500 --currency USD --open" + liveFlag},
+			{"workflow": "standalone_payment", "command": `flint payment-intents create --amount 2500 --currency USD --payment-options card --idempotency-key "$IDEMPOTENCY_KEY"` + liveFlag},
 		},
 	}}
 	if outputErr := a.writeResult(value, cmd, opts); outputErr != nil {
 		return a.fail(outputErr, opts)
 	}
-	return exit
+	return ExitOK
 }
 
 func (a *App) localDoctor(cmd *Command, opts Options) int {
@@ -896,7 +891,7 @@ func (a *App) doctorChecks(opts Options) (checks []map[string]any, exit int, inf
 	}
 	authContext := authResponse.Data
 	checks = append(checks, map[string]any{"name": "access", "status": "pass", "auth_type": authContext.AuthType, "value": authContext.Access})
-	if intentErr := validateResolvedCredentialIntent(authContext, opts, resolved, ""); intentErr != nil {
+	if intentErr := validateResolvedCredentialIntent(authContext, opts, resolved, EnvironmentAffinityNeutral); intentErr != nil {
 		checks = append(checks, map[string]any{"name": "context_guard", "status": "fail", "fix": intentErr.Message})
 		return checks, intentErr.ExitCode, info
 	}

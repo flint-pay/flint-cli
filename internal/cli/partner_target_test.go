@@ -72,7 +72,7 @@ func TestPartnerTargetRequests(t *testing.T) {
 					t.Fatal(e)
 				}
 			}
-			if code := app.Run(argv); code != ExitOK || requests != 2 {
+			if code := app.Run(append(argv, "--live")); code != ExitOK || requests != 2 {
 				t.Fatalf("exit=%d requests=%d out=%s err=%s", code, requests, out.String(), err.String())
 			}
 		})
@@ -87,7 +87,7 @@ func TestPartnerTargetDryRunAndConfirmation(t *testing.T) {
 			if dry {
 				argv = append(argv, "--dry-run", "client")
 			}
-			code := app.Run(argv)
+			code := app.Run(append(argv, "--live"))
 			if dry {
 				if code != ExitOK {
 					t.Fatalf("exit=%d out=%s err=%s", code, out.String(), err.String())
@@ -113,7 +113,7 @@ func TestPartnerMissingMerchantGuidance(t *testing.T) {
 	}))
 	defer server.Close()
 	app, out, err := partnerTestApp(t, server.URL)
-	if code := app.Run([]string{"orders", "list", "--output", "json"}); code != ExitAPI || !strings.Contains(out.String(), "Pass --merchant") {
+	if code := app.Run([]string{"orders", "list", "--live", "--output", "json"}); code != ExitAPI || !strings.Contains(out.String(), "Pass --merchant") {
 		t.Fatalf("exit=%d out=%s err=%s", code, out.String(), err.String())
 	}
 	var envelope map[string]any
@@ -130,48 +130,39 @@ func TestPartnerMissingMerchantGuidance(t *testing.T) {
 }
 
 func TestPartnerMCPSelection(t *testing.T) {
-	for _, typed := range []bool{false, true} {
-		for _, pinned := range []bool{false, true} {
-			t.Run(fmt.Sprintf("typed=%v/pinned=%v", typed, pinned), func(t *testing.T) {
-				targets := []string{}
-				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					targets = append(targets, r.Header.Get("Flint-Merchant-Id"))
-					if r.Header.Get("Flint-Sandbox-Id") != "test_target" {
-						t.Error("missing sandbox")
-					}
-					fmt.Fprint(w, `{"data":{"merchant_id":"mer_target"}}`)
-				}))
-				defer server.Close()
-				app, _, _ := partnerTestApp(t, server.URL)
-				flags := []string{"--sandbox", "test_target"}
-				if pinned {
-					flags = append(flags, "--merchant", "mer_target")
+	for _, pinned := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pinned=%v", pinned), func(t *testing.T) {
+			targets := []string{}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				targets = append(targets, r.Header.Get("Flint-Merchant-Id"))
+				if r.Header.Get("Flint-Sandbox-Id") != "test_target" {
+					t.Error("missing sandbox")
 				}
-				if typed {
-					flags = append(flags, "--tools", "merchant.get")
+				fmt.Fprint(w, `{"data":{"merchant_id":"mer_target"}}`)
+			}))
+			defer server.Close()
+			app, _, _ := partnerTestApp(t, server.URL)
+			flags := []string{"--sandbox", "test_target"}
+			if pinned {
+				flags = append(flags, "--merchant", "mer_target")
+			}
+			opts := mcpServeOptions(t, flags...)
+			tool := "flint_read"
+			input := map[string]any{"operation": "merchant.get", "merchant": "mer_target"}
+			result := mcpCall(t, app, opts, tool, input)
+			if result["isError"] == true || len(targets) != 1 || targets[0] != "mer_target" {
+				t.Fatalf("targets=%v result=%s", targets, mcpResultText(result))
+			}
+			input["merchant"] = "mer_second"
+			result = mcpCall(t, app, opts, tool, input)
+			if pinned {
+				if result["isError"] != true || len(targets) != 1 {
+					t.Fatalf("pin bypass: %v %s", targets, mcpResultText(result))
 				}
-				opts := mcpServeOptions(t, flags...)
-				tool := "flint_read"
-				input := map[string]any{"operation": "merchant.get", "merchant": "mer_target"}
-				if typed {
-					tool = "merchant_get"
-					delete(input, "operation")
-				}
-				result := mcpCall(t, app, opts, tool, input)
-				if result["isError"] == true || len(targets) != 1 || targets[0] != "mer_target" {
-					t.Fatalf("targets=%v result=%s", targets, mcpResultText(result))
-				}
-				input["merchant"] = "mer_second"
-				result = mcpCall(t, app, opts, tool, input)
-				if pinned {
-					if result["isError"] != true || len(targets) != 1 {
-						t.Fatalf("pin bypass: %v %s", targets, mcpResultText(result))
-					}
-				} else if result["isError"] == true || len(targets) != 2 || targets[1] != "mer_second" {
-					t.Fatalf("targets=%v result=%s", targets, mcpResultText(result))
-				}
-			})
-		}
+			} else if result["isError"] == true || len(targets) != 2 || targets[1] != "mer_second" {
+				t.Fatalf("targets=%v result=%s", targets, mcpResultText(result))
+			}
+		})
 	}
 }
 
@@ -230,7 +221,7 @@ func TestPartnerListenReconnectTarget(t *testing.T) {
 	}))
 	defer server.Close()
 	app, out, err := partnerTestApp(t, server.URL)
-	if code := app.Run([]string{"listen", "--merchant", "mer_target", "--sandbox", "test_target", "--max-events", "1", "--for", "5s", "--output", "ndjson"}); code != ExitOK || requests != 2 {
+	if code := app.Run([]string{"listen", "--live", "--merchant", "mer_target", "--sandbox", "test_target", "--max-events", "1", "--for", "5s", "--output", "ndjson"}); code != ExitOK || requests != 2 {
 		t.Fatalf("exit=%d requests=%d %s %s", code, requests, out.String(), err.String())
 	}
 }
@@ -257,35 +248,44 @@ func TestPartnerMCPUnknownPermissions(t *testing.T) {
 }
 
 func TestPartnerMCPRecoveryKeepsMerchant(t *testing.T) {
-	for _, typed := range []bool{false, true} {
-		t.Run(fmt.Sprint(typed), func(t *testing.T) {
-			app, _, _ := partnerTestApp(t, "http://127.0.0.1:1")
-			flags := []string{}
-			if typed {
-				flags = []string{"--tools", "all"}
-			}
-			policy := app.mcpPolicy(mcpServeOptions(t, flags...))
-			for _, name := range []string{"refunds.create", "customers.update"} {
-				cmd := mustMCPTool(t, app, name)
-				args := map[string]any{"customer_id": "cus_target", "order_id": "ord_target", "_flint": map[string]any{"merchant": "mer_target"}}
-				err := networkError("CLIENT_TIMEOUT", "Timed out", nil)
-				err.Details = map[string]any{"outcome": "unknown"}
-				err.idempotencyKey = "partner-recovery-key"
-				err.requestSent = true
-				actions := app.mcpNextActions(cmd, args, defaultOptions(), policy, err, "unverified")
-				calls := 0
-				for _, action := range actions {
-					if call, ok := action["call"].(map[string]any); ok {
-						calls++
-						if lookupPathValue(call, "arguments.merchant") != "mer_target" {
-							t.Fatalf("target lost: %v", call)
-						}
-					}
-				}
-				if calls == 0 {
-					t.Fatalf("no recovery calls: %v", actions)
+	app, _, _ := partnerTestApp(t, "http://127.0.0.1:1")
+	policy := app.mcpPolicy(defaultOptions())
+	for _, name := range []string{"refunds.create", "customers.update"} {
+		cmd := mustMCPTool(t, app, name)
+		args := map[string]any{"customer_id": "cus_target", "order_id": "ord_target", "_flint": map[string]any{"merchant": "mer_target"}}
+		err := networkError("CLIENT_TIMEOUT", "Timed out", nil)
+		err.Details = map[string]any{"outcome": "unknown"}
+		err.idempotencyKey = "partner-recovery-key"
+		err.requestSent = true
+		actions := app.mcpNextActions(cmd, args, defaultOptions(), policy, err, "unverified")
+		calls := 0
+		for _, action := range actions {
+			if call, ok := action["call"].(map[string]any); ok {
+				calls++
+				if lookupPathValue(call, "arguments.merchant") != "mer_target" {
+					t.Fatalf("target lost: %v", call)
 				}
 			}
-		})
+		}
+		if calls == 0 {
+			t.Fatalf("no recovery calls: %v", actions)
+		}
+	}
+}
+
+func TestPartnerMCPDryRunKeepsAmountLookup(t *testing.T) {
+	app, _, _ := partnerTestApp(t, "http://127.0.0.1:1")
+	app.HTTPClient = &http.Client{Transport: listenRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method != "GET" || r.URL.Path != "/v1/orders/ord_effect" || r.Header.Get("Flint-Merchant-Id") != "mer_target" {
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		return outcomeResponse(200, "req_order", `{"data":`+effectOrder+`}`), nil
+	})}
+	result := mcpCall(t, app, defaultOptions(), "flint_write", map[string]any{
+		"operation": "refunds.create", "merchant": "mer_target", "dry_run": true, "idempotency_key": "refund-preview",
+		"arguments": map[string]any{"refund_type": "full", "order_id": "ord_effect"},
+	})
+	if result["isError"] == true || !strings.Contains(mcpResultText(result), "58.00 USD") {
+		t.Fatal(mcpResultText(result))
 	}
 }

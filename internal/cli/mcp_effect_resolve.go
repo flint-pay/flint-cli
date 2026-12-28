@@ -128,7 +128,8 @@ func (a *App) mcpResolvePreparedEffect(ctx context.Context, entry opindex.Entry,
 			canRead = false
 			note = "Amount lookup could not authenticate (" + e.Code + ")."
 		} else {
-			lookupOpts.Live = normalizeEnvironment(envelope.Data.Environment) == "live"
+			// MCP checks live access separately below, including on previews.
+			lookupOpts.Live = normalizeEnvironment(envelope.Data.Environment) != "sandbox"
 			if e := validateResolvedCredentialIntent(envelope.Data, lookupOpts, resolved, ""); e != nil {
 				canRead = false
 				note = "Amount lookup refused (" + e.Code + "); correct the server's configured guards or credential."

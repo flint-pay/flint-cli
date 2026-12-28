@@ -43,9 +43,6 @@ var supportedMCPProtocolVersions = map[string]bool{
 	"2024-11-05": true,
 }
 
-// mcpToolName is the MCP name of a canonical command. Dots become underscores
-// because clients such as the Claude API accept only [a-zA-Z0-9_-] in tool
-// names; no canonical name contains an underscore, so the mapping reverses.
 type jsonRPCRequest struct {
 	JSONRPC string         `json:"jsonrpc"`
 	ID      any            `json:"id,omitempty"`
@@ -183,8 +180,8 @@ func readMCPLine(reader *bufio.Reader, limit int) ([]byte, bool, error) {
 }
 
 func (a *App) serveMCP(opts Options) int {
-	if e := a.validateMCPServeOptions(opts); e != nil {
-		return a.fail(e, opts)
+	if opts.Live && !mcpBoolOption(opts, "allow-live") {
+		return a.fail(usageError("LIVE_REQUIRES_ALLOW_LIVE", "flint mcp serve --live requires --allow-live, which lets tools act on live (production) data.", "live"), opts)
 	}
 	index, err := a.operationIndex()
 	if err != nil {
@@ -523,10 +520,7 @@ func (a *App) handleMCPVersionContext(ctx context.Context, req jsonRPCRequest, o
 	case "ping":
 		return rpcResult(req.ID, map[string]any{})
 	case "tools/list":
-		tools, e := a.mcpAdvertisedTools(policy, protocolVersion)
-		if e != nil {
-			return rpcError(req.ID, -32603, e.Message)
-		}
+		tools := mcpDiscoveryTools(policy, protocolVersion)
 		return rpcResult(req.ID, map[string]any{"tools": tools})
 	case "tools/call":
 		name, ok := req.Params["name"].(string)
