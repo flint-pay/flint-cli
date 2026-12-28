@@ -14,7 +14,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/flint-pay/flint-cli/internal/opindex"
 	apispec "github.com/flint-pay/flint-cli/internal/spec"
 )
 
@@ -38,45 +37,29 @@ func TestStartupRegistryParity(t *testing.T) {
 			}
 		}
 	}
-	file := filepath.Join(t.TempDir(), "startup.json")
-	if err := GenerateStartupIndex(file); err != nil {
+	dir := t.TempDir()
+	source, catalogPath, provenancePath := "../spec/openapi.json", filepath.Join(dir, "catalog.bin"), filepath.Join(dir, "provenance.json")
+	if err := GenerateCatalog(source, catalogPath, provenancePath); err != nil {
 		t.Fatal(err)
 	}
-	regenerated, err := os.ReadFile(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	checked, err := os.ReadFile("../spec/startup.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(regenerated, checked) {
-		t.Fatal("startup generation is not reproducible; run go generate ./internal/cli")
+	for generated, committed := range map[string]string{catalogPath: "../spec/data/catalog.bin", provenancePath: "../spec/provenance.json"} {
+		a, err := os.ReadFile(generated)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(committed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(a, b) {
+			t.Fatalf("%s is stale. Run go generate ./internal/cli", committed)
+		}
 	}
 	// Registries are per App: parser/test changes cannot corrupt later callers.
 	got.Commands[0].Description = "changed"
 	fresh := indexedRegistry(true)
 	if fresh.Commands[0].Description == "changed" {
 		t.Fatal("registry instances share mutable commands")
-	}
-}
-
-func TestStartupOperationIndexParity(t *testing.T) {
-	registry := NewRegistry()
-	var commands []opindex.Command
-	for _, cmd := range registry.Commands {
-		commands = append(commands, opindex.Command{Name: cmd.Name, CanonicalName: cmd.CanonicalName, Title: cmd.Description, Method: cmd.Method, Path: cmd.APIPath, OperationID: cmd.OperationID, Aliases: cmd.Aliases, Local: cmd.Local, MCPHidden: cmd.MCPHidden && cmd.Name != "trigger", Mutation: cmd.Mutation, Get: cmd.Get, Stream: cmd.Stream, Paginated: cmd.Supports.Pagination})
-	}
-	full, err := opindex.New(commands, apispec.OpenAPI)
-	if err != nil {
-		t.Fatal(err)
-	}
-	compact, err := opindex.New(commands, apispec.Startup().Metadata)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(full, compact) {
-		t.Fatal("compact operation index differs from full snapshot")
 	}
 }
 
@@ -98,7 +81,7 @@ func TestStartupLazyInvocation(t *testing.T) {
 	app := New(BuildInfo{Version: "test"})
 	app.Stdout, app.Stderr = io.Discard, io.Discard
 	app.IsTTY = func() bool { return false }
-	for _, args := range [][]string{{"version"}, {"--help"}, {"customers", "list", "--help"}} {
+	for _, args := range [][]string{{"version"}, {"customers", "list", "--help"}} {
 		if code := app.Run(args); code != 0 {
 			t.Fatalf("%v exit %d", args, code)
 		}
@@ -106,6 +89,12 @@ func TestStartupLazyInvocation(t *testing.T) {
 	if fullSnapshotLoaded.Load() {
 		t.Fatal("help/version decoded full snapshot")
 	}
+	commandSections.Range(func(key, _ any) bool {
+		if key != "commands/local" && key != "commands/api/customers" {
+			t.Errorf("targeted help loaded unrelated command section %q", key)
+		}
+		return true
+	})
 	apiCalls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -251,6 +240,78 @@ func mutateStartupValue(value reflect.Value) {
 	case reflect.Bool:
 		if value.CanSet() {
 			value.SetBool(!value.Bool())
+		}
+	}
+}
+
+// Run independently of tests that preload the full spec. This exercises the
+// command sharding and raw route matcher that real CLI processes use.
+func TestCatalogOperationParity(t *testing.T) {
+	if os.Getenv("FLINT_CATALOG_PARITY_CHILD") != "1" {
+		child := exec.Command(os.Args[0], "-test.run=^TestCatalogOperationParity$")
+		child.Env = append(os.Environ(), "FLINT_CATALOG_PARITY_CHILD=1")
+		if out, err := child.CombinedOutput(); err != nil {
+			t.Fatalf("catalog parity: %v\n%s", err, out)
+		}
+		return
+	}
+	source, err := os.ReadFile("../spec/openapi.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var full openAPIDocument
+	if err := json.Unmarshal(source, &full); err != nil {
+		t.Fatal(err)
+	}
+	fullRegistry := NewRegistry()
+	for _, cmd := range fullRegistry.Commands {
+		for _, path := range append([][]string{cmd.Path}, cmd.AliasPaths...) {
+			words := append(append([]string{}, path[1:]...), "fixture")
+			got := resolveCatalogCommand(words)
+			want := fullRegistry.treeSnapshot().Resolve(words)
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("sharded command resolution differs for %v", words)
+			}
+		}
+	}
+	for path, methods := range full.Paths {
+		for method, want := range methods {
+			id := want.OperationID
+			actualPath := strings.Split(path, "/")
+			for i, segment := range actualPath {
+				if strings.HasPrefix(segment, "{") {
+					actualPath[i] = "catalog_fixture_id"
+				}
+			}
+			got, ok := matchPublicOperation(strings.ToUpper(method), strings.Join(actualPath, "/"))
+			if !ok || !reflect.DeepEqual(got, want) {
+				t.Fatalf("%s %s: route, parameters or request schema differ (resolved %s)", method, path, got.OperationID)
+			}
+			if name := apispec.OperationCommand(id); name != "" {
+				cmd, ok := fullRegistry.ByName(name)
+				if !ok || cmd.OperationID != id {
+					t.Fatalf("%s: wrong describe command %q", id, name)
+				}
+			}
+		}
+	}
+	if fullSnapshotLoaded.Load() {
+		t.Fatal("catalog parity exercised the full-snapshot fallback")
+	}
+}
+
+func TestCatalogMissingNamedRules(t *testing.T) {
+	app, _, _ := testApp(t, "http://127.0.0.1:1")
+	cmd := &Command{CanonicalName: "refunds.create", OperationID: "missingRefundOperation", Mutation: true}
+	auth := AuthContext{AuthType: "api_key", Environment: "live"}
+	_, keyErr := requestIdempotencyKey(cmd, Options{IdempotencyKey: "fixture"})
+	for rule, err := range map[string]*CLIError{
+		"idempotency":  keyErr,
+		"scope":        commandPermissionError(cmd, auth, "default"),
+		"confirmation": app.confirmCommand(cmd, auth, Options{Confirm: true}),
+	} {
+		if err == nil || err.ExitCode != ExitSoftware || err.Code != "SCHEMA_SNAPSHOT_INVALID" {
+			t.Errorf("missing %s rule: %v", rule, err)
 		}
 	}
 }

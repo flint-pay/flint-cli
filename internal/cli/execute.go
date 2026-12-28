@@ -240,6 +240,9 @@ func commandPermissionError(cmd *Command, authContext AuthContext, profile strin
 		return err
 	}
 	check := permissionPreview(cmd, authContext)
+	if check["status"] == "unknown" && cmd.OperationID != "" && credentialScopesKnown(authContext) {
+		return cliError(ExitSoftware, errorTypeInternal, "SCHEMA_SNAPSHOT_INVALID", "The operation's scope requirement could not be read.")
+	}
 	if check["status"] != "fail" {
 		return nil
 	}

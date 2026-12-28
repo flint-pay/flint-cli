@@ -3,10 +3,10 @@ package cli
 import (
 	"crypto/sha256"
 	"encoding/json"
-	"github.com/flint-pay/flint-cli/internal/opindex"
-	apispec "github.com/flint-pay/flint-cli/internal/spec"
 	"strings"
 	"sync"
+
+	"github.com/flint-pay/flint-cli/internal/opindex"
 )
 
 // Indexes contain only immutable contract and registry metadata. Credentials and
@@ -27,9 +27,11 @@ func (a *App) operationIndex() (*opindex.Index, error) {
 	}
 	fingerprint := sha256.Sum256(metadata)
 	build, _ := operationIndexes.LoadOrStore(fingerprint, sync.OnceValues(func() (*opindex.Index, error) {
-		document := apispec.OpenAPI
-		if !fullSnapshotLoaded.Load() {
-			document = apispec.Startup().Metadata
+		var document []byte
+		if fullSnapshotLoaded.Load() {
+			document = snapshotBytes
+		} else {
+			document = catalogMetadata()
 		}
 		return opindex.New(commands, document)
 	}))

@@ -28,7 +28,7 @@ func commandDiscoverySchema(cmd *Command, input bool) (*schemaview.Reader, map[s
 	} else {
 		_, defs = resourceOutputSchema(cmd)
 	}
-	doc := commandOpenAPI(cmd)
+	doc := commandOpenAPI(cmd, input)
 	components := map[string]any{}
 	for name, node := range doc.Components.Schemas {
 		components[name] = node

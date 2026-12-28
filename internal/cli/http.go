@@ -219,6 +219,11 @@ func (a *App) fetchCurrentAPIVersion(ctx context.Context, baseURL string, debug 
 	return version, nil
 }
 
+const (
+	challengeTokenHeader      = "Flint-Challenge-Token"
+	challengeTokenEnvironment = "FLINT_CHALLENGE_TOKEN"
+)
+
 func (a *App) doRequest(ctx context.Context, baseURL, key, method, path string, body []byte, idempotencyKey string, debug bool) (*apiResponse, *CLIError) {
 	return a.doAPIRequest(ctx, baseURL, key, method, path, body, idempotencyKey, debug, false)
 }
@@ -302,9 +307,9 @@ func (a *App) doAPIRequest(ctx context.Context, baseURL, key, method, path strin
 		if command := responseContract(ctx); command != nil {
 			if operation, ok := openAPIOperationByID(command.OperationID); ok {
 				for _, parameter := range operation.Parameters {
-					if parameter["name"] == "Flint-Challenge-Token" {
-						if token := os.Getenv("FLINT_CHALLENGE_TOKEN"); token != "" {
-							req.Header.Set("Flint-Challenge-Token", token)
+					if parameter["name"] == challengeTokenHeader {
+						if token := os.Getenv(challengeTokenEnvironment); token != "" {
+							req.Header.Set(challengeTokenHeader, token)
 						}
 					}
 				}

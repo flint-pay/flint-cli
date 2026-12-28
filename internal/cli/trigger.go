@@ -187,18 +187,19 @@ func triggerResumeCommand(event, prefix string, opts Options) string {
 }
 
 func triggerOperation(id string) (*Command, bool) {
-	doc, err := loadOpenAPI()
+	index, err := scopeRequirementIndex()
 	if err != nil {
 		return nil, false
 	}
-	for path, methods := range doc.Paths {
-		for method, operation := range methods {
-			if operation.OperationID == id {
-				return &Command{OperationID: id, Method: strings.ToUpper(method), APIPath: path, InputSchema: requestSchemaName(operation.RequestBody), OutputSchema: responseSchemaName(operation.Responses)}, true
-			}
-		}
+	route, found := index.OperationSafety(id)
+	if !found {
+		return nil, false
 	}
-	return nil, false
+	operation, found := openAPIOperationByID(id)
+	if !found {
+		return nil, false
+	}
+	return &Command{OperationID: id, Method: route.Method, APIPath: route.Path, InputSchema: requestSchemaName(operation.RequestBody), OutputSchema: responseSchemaName(operation.Responses)}, true
 }
 
 // The plan interval and margin are run inputs; the source is a replayed keyed create.

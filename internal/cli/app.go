@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flint-pay/flint-cli/internal/opindex"
+
 	"golang.org/x/term"
 )
 
@@ -308,13 +310,26 @@ func (a *App) confirmOperation(cmd *Command, authContext AuthContext, opts Optio
 		return nil
 	}
 	environment := normalizeEnvironment(authContext.Environment)
-	index, err := a.operationIndex()
+	var index *opindex.Index
+	var err error
+	knownRoute := cmd.OperationID != "" && !cmd.Local
+	if knownRoute {
+		index, err = scopeRequirementIndex()
+	} else {
+		index, err = a.operationIndex()
+	}
 	if err != nil {
 		return cliError(ExitSoftware, errorTypeInternal, "SCHEMA_SNAPSHOT_INVALID", "The operation's confirmation rule could not be read: "+err.Error())
 	}
-	entry, found := index.Lookup(cmd.CanonicalName)
-	if cmd.OperationID != "" && !cmd.Local {
+	var entry opindex.Entry
+	var found bool
+	if knownRoute {
 		entry, found = index.OperationSafety(cmd.OperationID)
+		if !found {
+			return cliError(ExitSoftware, errorTypeInternal, "SCHEMA_SNAPSHOT_INVALID", "The operation's confirmation rule could not be read.")
+		}
+	} else {
+		entry, found = index.Lookup(cmd.CanonicalName)
 	}
 	needs := selfRevocation || found && terminalConfirmationRequired(entry, environment)
 	if unknownRawOperation(cmd) {

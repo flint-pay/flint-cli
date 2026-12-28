@@ -1423,7 +1423,7 @@ func TestEveryLocalCommandExecutes(t *testing.T) {
 			case "upgrade":
 				app.Info.Version = "1.0.0"
 				app.upgradeReleaseAPIURL = server.URL + "/cli-releases"
-			case "schema.command", "schema.input", "schema.output":
+			case "describe", "schema.command", "schema.input", "schema.output":
 				argv = append(argv, "customers.list")
 			case "help":
 				argv = append(argv, "test-cards")

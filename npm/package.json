@@ -10,7 +10,8 @@
   "files": [
     "bin/flint.js",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "THIRD_PARTY_NOTICES"
   ],
   "engines": {
     "node": ">=18"

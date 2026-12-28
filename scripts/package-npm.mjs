@@ -26,6 +26,7 @@ mkdirSync(outputDir, { recursive: true });
 const wrapperDir = join(outputDir, "wrapper");
 cpSync(resolve(cliDir, "npm"), wrapperDir, { recursive: true });
 cpSync(resolve(cliDir, "LICENSE"), join(wrapperDir, "LICENSE"));
+cpSync(resolve(cliDir, "THIRD_PARTY_NOTICES"), join(wrapperDir, "THIRD_PARTY_NOTICES"));
 const wrapperManifestPath = join(wrapperDir, "package.json");
 const wrapperManifest = JSON.parse(readFileSync(wrapperManifestPath, "utf8"));
 wrapperManifest.version = version;
@@ -51,6 +52,7 @@ for (const [os, arch, format] of targets) {
     execFileSync("tar", ["-xzf", archive, "-C", binDir]);
   }
   cpSync(resolve(cliDir, "LICENSE"), join(packageDir, "LICENSE"));
+  cpSync(resolve(cliDir, "THIRD_PARTY_NOTICES"), join(packageDir, "THIRD_PARTY_NOTICES"));
   const binary = join(binDir, os === "windows" ? "flint.exe" : "flint");
   if (os !== "windows") chmodSync(binary, 0o755);
   const manifest = {
@@ -61,7 +63,7 @@ for (const [os, arch, format] of targets) {
     repository: { type: "git", url: "https://github.com/flint-pay/flint-cli.git" },
     os: [os === "windows" ? "win32" : os],
     cpu: [arch === "amd64" ? "x64" : arch],
-    files: [os === "windows" ? "bin/flint.exe" : "bin/flint"],
+    files: [os === "windows" ? "bin/flint.exe" : "bin/flint", "THIRD_PARTY_NOTICES"],
   };
   writeFileSync(join(packageDir, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);
 }

@@ -111,7 +111,7 @@ func allAPIOperationScopes(t *testing.T) []string {
 			Scopes []string `json:"x-flint-required-scopes"`
 		} `json:"paths"`
 	}
-	if err := json.Unmarshal(apispec.OpenAPI, &document); err != nil {
+	if err := json.Unmarshal(apispec.OpenAPI(), &document); err != nil {
 		t.Fatal(err)
 	}
 	set := make(map[string]bool)

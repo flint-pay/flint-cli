@@ -26,9 +26,11 @@ const npmCLI = process.env.npm_execpath || (process.platform === "win32"
   ? join(resolve(process.execPath, ".."), "node_modules/npm/bin/npm-cli.js")
   : run("which", ["npm"]).trim());
 const npm = (args, options = {}) => run(process.execPath, [npmCLI, ...args], options);
+const schemaHash = createHash("sha256").update(readFileSync(join(root, "internal/spec/openapi.json"))).digest("hex");
 const checkVersion = (command, args = []) => {
   const result = JSON.parse(run(command, [...args, "version", "--output", "json"]));
   assert.equal(result.data.cli_version, version);
+  assert.equal(result.data.schema_hash, schemaHash);
 };
 
 try {

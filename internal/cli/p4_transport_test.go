@@ -63,10 +63,10 @@ func TestP4OpenAPIResponseLimits(t *testing.T) {
 func TestP4OpenAPISnapshotResponse(t *testing.T) {
 	app, _, _ := testApp(t, "http://127.0.0.1:1")
 	app.HTTPClient = &http.Client{Transport: listenRoundTripFunc(func(*http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(apispec.OpenAPI))}, nil
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(apispec.OpenAPI()))}, nil
 	})}
 	response, e := app.doRequest(context.Background(), "http://127.0.0.1:1", "", http.MethodGet, "/v1/openapi.json", nil, "", false)
-	if e != nil || response == nil || len(response.Raw) != len(apispec.OpenAPI) {
+	if e != nil || response == nil || len(response.Raw) != len(apispec.OpenAPI()) {
 		t.Fatalf("snapshot retrieval error=%v", e)
 	}
 }

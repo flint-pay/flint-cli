@@ -35,7 +35,10 @@ func commandIdempotencyClass(cmd *Command) string {
 	if cmd == nil || cmd.Local || cmd.OperationID == "" {
 		return "none"
 	}
-	operation, _ := openAPIOperationByID(cmd.OperationID)
+	operation, ok := openAPIOperationByID(cmd.OperationID)
+	if !ok {
+		return ""
+	}
 	for _, parameter := range operation.Parameters {
 		if parameter["in"] == "header" && parameter["name"] == "Idempotency-Key" {
 			if parameter["required"] == true {
@@ -68,8 +71,10 @@ func requestIdempotencyKey(cmd *Command, opts Options) (string, *CLIError) {
 			return "", networkError("IDEMPOTENCY_KEY_GENERATION_FAILED", "Could not generate an idempotency key.", err)
 		}
 		return key, nil
-	default:
+	case "none":
 		return "", nil
+	default:
+		return "", cliError(ExitSoftware, errorTypeInternal, "SCHEMA_SNAPSHOT_INVALID", "The operation's idempotency rule could not be read.")
 	}
 }
 

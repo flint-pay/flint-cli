@@ -6,7 +6,6 @@ import (
 	"sync"
 
 	"github.com/flint-pay/flint-cli/internal/opindex"
-	apispec "github.com/flint-pay/flint-cli/internal/spec"
 )
 
 func credentialScopesKnown(auth AuthContext) bool {
@@ -14,7 +13,7 @@ func credentialScopesKnown(auth AuthContext) bool {
 }
 
 var scopeRequirementIndex = sync.OnceValues(func() (*opindex.Index, error) {
-	return opindex.New(nil, apispec.Startup().Metadata)
+	return opindex.New(nil, catalogMetadata())
 })
 
 func commandScopeRequirement(cmd *Command) *opindex.ScopeRequirement {
