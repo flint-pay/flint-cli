@@ -92,7 +92,9 @@ func signupFlowSuccess(t *testing.T, w http.ResponseWriter, r *http.Request) {
 
 func signupFlowReject(w http.ResponseWriter, code, message string) {
 	w.WriteHeader(http.StatusUnauthorized)
-	fmt.Fprintf(w, `{"error":{"type":"authentication_error","code":%q,"message":%q}}`, code, message)
+	apiError := fixtureRefusal(code, "not_applied", "none")
+	apiError["type"], apiError["message"] = "authentication_error", message
+	_ = json.NewEncoder(w).Encode(map[string]any{"error": apiError})
 }
 
 func TestSignupFlowTwoPhase(t *testing.T) {
@@ -344,7 +346,10 @@ func TestSignupFlowExistingAccount(t *testing.T) {
 					calls++
 					if r.URL.Path == "/v1/onboarding/"+endpoint {
 						w.WriteHeader(http.StatusConflict)
-						fmt.Fprint(w, `{"error":{"type":"conflict_error","code":"ACCOUNT_EXISTS","message":"This email already has an account. Run flint login.","remediation":{"next_actions":[{"reason_message":"retry signup"}]}}}`)
+						apiError := fixtureRefusal("ACCOUNT_EXISTS", "not_applied", "none")
+						apiError["message"] = "This email already has an account. Run flint login."
+						apiError["remediation"].(map[string]any)["next_actions"] = []any{map[string]any{"reason_message": "retry signup"}}
+						_ = json.NewEncoder(w).Encode(map[string]any{"error": apiError})
 						return
 					}
 					signupFlowSuccess(t, w, r)

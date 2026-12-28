@@ -153,13 +153,10 @@ func TestGiftCardChallengeAndAccountOutputSchemaBoundaries(t *testing.T) {
 func TestGiftCardChallengeErrorPreservesRemediation(t *testing.T) {
 	for _, reason := range []string{"proof_required", "proof_rejected", "page_origin_required"} {
 		t.Run(reason, func(t *testing.T) {
-			apiError := map[string]any{
-				"type": "validation_error", "code": "GIFT_CARD_CHALLENGE_REQUIRED",
-				"message": "Synthetic challenge error", "param": "Flint-Gift-Card-Challenge",
-				"reason": reason, "retryable": false,
-			}
+			apiError := fixtureRefusal("GIFT_CARD_CHALLENGE_REQUIRED", "not_applied", "none")
+			apiError["type"], apiError["param"], apiError["reason"] = "validation_error", "Flint-Gift-Card-Challenge", reason
 			if reason != "page_origin_required" {
-				apiError["remediation"] = map[string]any{"next_actions": []any{map[string]any{
+				apiError["remediation"] = map[string]any{"retry": "none", "next_actions": []any{map[string]any{
 					"action_type": "complete_gift_card_challenge",
 					"url":         "https://checkout.example.com/gift-card-challenge/opaque",
 				}, map[string]any{"action_type": "read", "url": "https://example.com/docs"}}}
@@ -196,6 +193,7 @@ func TestGiftCardChallengeErrorPreservesRemediation(t *testing.T) {
 				lookupPathValue(apiError, "remediation.next_actions.0").(map[string]any)["url"] = mcpRedacted
 			}
 			apiError["http_status"] = float64(http.StatusBadRequest)
+			apiError["unanswered"], apiError["retryable"] = false, false
 			if calls != 1 || !reflect.DeepEqual(actual, apiError) {
 				t.Fatalf("calls=%d challenge error changed: %s", calls, out)
 			}

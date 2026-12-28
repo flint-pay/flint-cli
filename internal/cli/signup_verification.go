@@ -30,6 +30,9 @@ type SignupChallenge struct {
 	Merchant          map[string]string   `json:"merchant,omitempty"`
 	SessionToken      string              `json:"onboarding_session_token,omitempty"`
 	SessionExpiresAt  time.Time           `json:"onboarding_session_expires_at,omitempty"`
+
+	// A saved verification key without an answer may still be in flight.
+	VerificationAnswered bool `json:"verification_answered,omitempty"`
 }
 
 func sameSignupChallenge(left, right *SignupChallenge) bool {
@@ -198,7 +201,7 @@ func (a *App) verifySignupChallenge(reader *bufio.Reader, opts Options, profile 
 			if e == nil {
 				return verify, nil
 			}
-			if signupExistingAccount(e) {
+			if e.ExitCode == ExitUnknown || signupExistingAccount(e) {
 				return nil, e
 			}
 			// Replay the exact unresolved request first. If it confirmed an old
@@ -333,6 +336,8 @@ func (a *App) verifySignupAttempt(profile string, pending *SignupChallenge, code
 		} else {
 			replayedCode = current.VerificationCode
 		}
+		prior := writeOutcome{unknown: replayedCode != "", unanswered: replayedCode != "" && !current.VerificationAnswered}
+		current.VerificationAnswered = false
 		current.Inputs = signupInputs(mergeSignupInputs(opts, current.Inputs))
 		// Persist the exact request before sending it, even if this process
 		// later times out or is interrupted before receiving the response.
@@ -340,8 +345,11 @@ func (a *App) verifySignupAttempt(profile string, pending *SignupChallenge, code
 			return err
 		}
 		body, _ := json.Marshal(map[string]any{"verification_token": current.VerificationToken, "verification_code": current.VerificationCode})
-		response, verificationErr = a.doSignupRequest(current.BaseURL, "", http.MethodPost, "/v1/onboarding/verify-email", body, current.VerificationKey, opts)
-		confirmed := verificationErr == nil || (verificationErr.HTTPStatus >= 400 && verificationErr.HTTPStatus < 500 && verificationErr.HTTPStatus != http.StatusTooManyRequests)
+		response, verificationErr = a.signupRequestAfter(prior, current.BaseURL, "", http.MethodPost, "/v1/onboarding/verify-email", body, current.VerificationKey, opts)
+		confirmed := verificationErr == nil || verificationErr.ExitCode != ExitUnknown
+		if !confirmed {
+			current.VerificationAnswered = !verificationErr.unanswered
+		}
 		if verificationErr == nil {
 			token, ok := firstStringAt(response.Value, "data.onboarding_session_token")
 			if !ok {
@@ -377,7 +385,7 @@ func (a *App) verifySignupAttempt(profile string, pending *SignupChallenge, code
 		*pending = *current
 		return a.saveConfigUnlocked(cfg)
 	})
-	if err != nil {
+	if err != nil && (verificationErr == nil || verificationErr.ExitCode != ExitUnknown) {
 		if e, ok := err.(*CLIError); ok {
 			verificationErr = e
 		} else {

@@ -172,7 +172,7 @@ func TestRetrySignalsAndReplaySafety(t *testing.T) {
 						wantAttempts = 3
 					}
 					wantRetryable := wantRetry
-					if methodKey.method == "POST" && methodKey.key != "" && (tc.status >= 500 || tc.name == "in_progress") {
+					if methodKey.method == "POST" {
 						wantRetryable = false // Exhausted writes require recovery first.
 					}
 					if err == nil || attempts != wantAttempts || errorRetryable(err) != wantRetryable {
@@ -285,7 +285,7 @@ func TestResponseReadFailurePreservesRetryAfterBeyondDeadline(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 		defer cancel()
 		_, err := app.doRequest(ctx, "https://api.example.com", "", http.MethodGet, "/v1/test", nil, "", false)
-		if err == nil || err.Code != "CLIENT_TIMEOUT" || err.HTTPStatus != 429 || !errors.Is(err.Cause, io.ErrUnexpectedEOF) || err.RetryAfterMs == nil || *err.RetryAfterMs != 120000 || attempts != 1 || time.Since(started) != 0 {
+		if err == nil || err.Code != "RESPONSE_READ_FAILED" || err.HTTPStatus != 429 || !errors.Is(err.Cause, io.ErrUnexpectedEOF) || err.RetryAfterMs == nil || *err.RetryAfterMs != 120000 || attempts != 1 || time.Since(started) != 0 {
 			t.Fatalf("attempts=%d elapsed=%s error=%+v", attempts, time.Since(started), err)
 		}
 		opts := defaultOptions()

@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -973,17 +974,17 @@ func TestEveryWaitCapableCommandExecutesMatchingWait(t *testing.T) {
 			if strings.HasPrefix(command.CanonicalName, "sandboxes.") {
 				environment = "live"
 			}
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-				w.Header().Set("Content-Type", "application/json")
-				if request.URL.Path == "/v1/auth-context" {
-					fmt.Fprint(w, exhaustiveAuthContextJSON(environment))
-					return
+			// Exercise the matching condition without racing a real socket or
+			// machine load against the wait deadline.
+			app, stdout, stderr := testAppFromTemplate(t, "http://127.0.0.1:1", template)
+			app.HTTPClient = &http.Client{Transport: listenRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.URL.Path == "/v1/auth-context" {
+					return outcomeResponse(200, "", exhaustiveAuthContextJSON(environment)), nil
 				}
 				resourceCalls++
-				_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{field: "succeeded"}})
-			}))
-			defer server.Close()
-			app, stdout, stderr := testAppFromTemplate(t, server.URL, template)
+				body, _ := json.Marshal(map[string]any{"data": map[string]any{field: "succeeded"}})
+				return outcomeResponse(200, "", string(body)), nil
+			})}
 			useExhaustiveCredential(t, command)
 			argv := append(minimalInvocation(t, command),
 				"--wait-for", field+"=succeeded",
@@ -994,7 +995,8 @@ func TestEveryWaitCapableCommandExecutesMatchingWait(t *testing.T) {
 			if environment == "live" || exhaustiveSessionCredential(command) != "" {
 				argv = append(argv, "--live")
 			}
-			exit := app.Run(argv)
+			var exit int
+			synctest.Test(t, func(t *testing.T) { exit = app.Run(argv) })
 			unexpectedStderr := false
 			for _, line := range strings.Split(strings.TrimSpace(stderr.String()), "\n") {
 				if line != "" && !strings.HasPrefix(line, "Note: ") {

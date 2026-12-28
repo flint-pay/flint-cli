@@ -230,8 +230,9 @@ func (a *App) doRequest(ctx context.Context, baseURL, key, method, path string, 
 
 type terminalPolicyKey struct{}
 type terminalPolicy struct {
-	reveal bool
-	opts   *Options
+	reveal       bool
+	opts         *Options
+	sessionToken bool
 }
 
 // versionProbe omits the version pin and reads only response headers. Doctor can
@@ -239,8 +240,12 @@ type terminalPolicy struct {
 func (a *App) doAPIRequest(ctx context.Context, baseURL, key, method, path string, body []byte, idempotencyKey string, debug, versionProbe bool) (result *apiResponse, requestErr *CLIError) {
 	policy, _ := ctx.Value(terminalPolicyKey{}).(terminalPolicy)
 	responseStatus := 0
-	history := requestHistory{started: time.Now()}
-	replaySafe := method == http.MethodGet || idempotencyKey != "" && !unknownRawOperation(responseContract(ctx))
+	history := requestHistory{server: baseURL}
+	if prior, ok := ctx.Value(priorWriteKey{}).(writeOutcome); ok {
+		history.writeOutcome, history.sent = prior, prior.unknown
+	}
+	read := method == http.MethodGet || method == http.MethodHead
+	replaySafe := read || idempotencyKey != "" && !unknownRawOperation(responseContract(ctx))
 	responseLimit := 16 << 20
 	if method == http.MethodGet && strings.SplitN(path, "?", 2)[0] == "/v1/openapi.json" {
 		responseLimit = 64 << 20
@@ -255,11 +260,7 @@ func (a *App) doAPIRequest(ctx context.Context, baseURL, key, method, path strin
 			}
 			retryable := replaySafe && errorRetryable(requestErr) && !errors.Is(ctx.Err(), context.Canceled) && !errors.Is(requestErr.Cause, context.Canceled)
 			requestErr.retryable = &retryable
-			requestErr = history.finalError(ctx, requestErr, method, path, idempotencyKey)
-			requestErr.requestSent = history.sent
-			if !unknownRawOperation(responseContract(ctx)) {
-				requestErr = withIdempotencyRetryContext(requestErr, idempotencyKey)
-			}
+			requestErr = history.finalError(ctx, requestErr, method, path, idempotencyKey, body)
 		}
 	}()
 	if !strings.HasPrefix(path, "/v1/") && path != "/v1" {
@@ -268,7 +269,7 @@ func (a *App) doAPIRequest(ctx context.Context, baseURL, key, method, path strin
 	client := a.HTTPClient
 	if client == nil {
 		client = defaultAPIHTTPClient
-	} else if versionProbe || client.CheckRedirect == nil {
+	} else {
 		clone := *client
 		clone.CheckRedirect = rejectAPIRedirect
 		client = &clone
@@ -301,10 +302,9 @@ func (a *App) doAPIRequest(ctx context.Context, baseURL, key, method, path strin
 		if err != nil {
 			return nil, usageError("INVALID_REQUEST_URL", err.Error(), "path")
 		}
-		if method != http.MethodGet && unknownRawOperation(responseContract(ctx)) {
-			// A caller key is forwarded without promising replay safety. Prevent
-			// net/http from transparently replaying on a reused connection, even
-			// for an empty body, independently of our explicit retry loop.
+		if !read {
+			// A rewinder or http.NoBody lets net/http silently replay a write
+			// on a reused connection. Only the outer loop may send it again.
 			req.Body = io.NopCloser(bytes.NewReader(body))
 			req.GetBody = nil
 		}
@@ -363,7 +363,7 @@ func (a *App) doAPIRequest(ctx context.Context, baseURL, key, method, path strin
 			if ctx.Err() != nil {
 				return nil, networkError("CLIENT_CANCELED", "The command was canceled.", ctx.Err())
 			}
-			cancelAttempt = a.interruptSecretWrite(ctx, attemptCtx, cancelAttempt, *policy.opts, method, path, idempotencyKey, body)
+			cancelAttempt = a.interruptSecretWrite(ctx, attemptCtx, cancelAttempt, policy, baseURL, method, path, idempotencyKey, body)
 		}
 		fact := &requestAttempt{}
 		history.attempts = append(history.attempts, fact)
@@ -381,26 +381,31 @@ func (a *App) doAPIRequest(ctx context.Context, baseURL, key, method, path strin
 		}
 		attemptClient.Transport = requestDispatchTransport{base: transport, dispatched: &dispatched}
 		resp, err := attemptClient.Do(req)
+		previous := history.writeOutcome
 		if dispatched && !connectionFailedBeforeSend(err) {
 			history.sent = true
+			if !read {
+				// This also covers early exits on a cut-off or unreadable body.
+				history.writeOutcome = writeOutcome{true, true}
+			}
 		}
 		if err != nil {
 			cancelAttempt()
 			if errors.Is(err, context.Canceled) {
 				e := networkError("CLIENT_CANCELED", "The request was canceled.", err)
-				history.failure(fact, e, true)
+				fact.ErrorCode = e.Code
 				return nil, e
 			}
 			if ctx.Err() != nil {
 				e := networkError("CLIENT_TIMEOUT", "The request timed out.", ctx.Err())
-				history.failure(fact, e, true)
+				fact.ErrorCode = e.Code
 				return nil, e
 			}
 			e := networkError("NETWORK_ERROR", "The request failed before Flint returned a response: "+transportErrorReason(err)+". Check FLINT_BASE_URL and your network connection.", err)
 			if transportTimedOut(err) {
 				e = networkError("CLIENT_TIMEOUT", "The request attempt timed out before Flint returned a response.", err)
 			}
-			history.failure(fact, e, !connectionFailedBeforeSend(err))
+			fact.ErrorCode = e.Code
 			if !dispatched {
 				retryable := false
 				e.retryable = &retryable
@@ -425,7 +430,7 @@ func (a *App) doAPIRequest(ctx context.Context, baseURL, key, method, path strin
 			}
 			e := apiErrorFromResponse(result)
 			partnerMerchantGuidance(e, key)
-			history.failure(fact, e, false)
+			fact.ErrorCode = e.Code
 			if errorRetryable(e) && retryRequest(ctx, attempt, resp.Header.Get("Retry-After")) {
 				continue
 			}
@@ -443,14 +448,14 @@ func (a *App) doAPIRequest(ctx context.Context, baseURL, key, method, path strin
 		if readErr != nil {
 			if errors.Is(readErr, context.Canceled) {
 				e := networkError("CLIENT_CANCELED", "The request was canceled while reading the response.", readErr)
-				history.failure(fact, e, true)
+				fact.ErrorCode = e.Code
 				return nil, e
 			}
 			e := networkError("RESPONSE_READ_FAILED", "The Flint response could not be read.", readErr)
 			if transportTimedOut(readErr) {
 				e = networkError("CLIENT_TIMEOUT", "The request timed out while reading the response.", readErr)
 			}
-			history.failure(fact, e, true)
+			fact.ErrorCode = e.Code
 			retryAfter := resp.Header.Get("Retry-After")
 			if delay, ok := responseRetryAfter(resp.StatusCode, resp.Header); ok {
 				milliseconds := delay.Milliseconds()
@@ -462,6 +467,7 @@ func (a *App) doAPIRequest(ctx context.Context, baseURL, key, method, path strin
 			return nil, e
 		}
 		if !fullWriteResponse && len(raw) > responseLimit {
+			fact.ErrorCode = "RESPONSE_TOO_LARGE"
 			if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 				e := apiErrorFromResponse(&apiResponse{Status: resp.StatusCode, Headers: resp.Header.Clone()})
 				e.Code = "RESPONSE_TOO_LARGE"
@@ -500,11 +506,20 @@ func (a *App) doAPIRequest(ctx context.Context, baseURL, key, method, path strin
 		if len(bytes.TrimSpace(raw)) > 0 {
 			decodeErr = decodeJSONNumbers(raw, &value)
 			if decodeErr != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+				fact.ErrorCode = "INVALID_JSON_RESPONSE"
 				return nil, invalidResponseError("INVALID_JSON_RESPONSE", fmt.Sprintf("Flint returned non-JSON data with HTTP %d.", resp.StatusCode), decodeErr)
 			}
 			if decodeErr != nil {
 				value = nil
 			}
+		}
+		if !read && resp.StatusCode >= 400 {
+			replay := resp.Header.Values("Idempotency-Replayed")
+			history.writeOutcome = previous.answer(value, req.Header.Get("Content-Type") == "application/x-www-form-urlencoded", len(replay) == 1 && replay[0] == "true")
+		}
+		if !read && resp.StatusCode >= 200 && resp.StatusCode < 300 && len(bytes.TrimSpace(raw)) == 0 && !allowsEmptyResponse(method, path, resp.StatusCode) {
+			fact.ErrorCode = "INVALID_JSON_RESPONSE"
+			return nil, invalidResponseError("INVALID_JSON_RESPONSE", "Flint returned an empty response where JSON was expected.", nil)
 		}
 		// Redact before errors are flattened into retry advice, progress or
 		// stream diagnostics. Never send a refused request to the secrets file.
@@ -535,7 +550,7 @@ func (a *App) doAPIRequest(ctx context.Context, baseURL, key, method, path strin
 			partnerMerchantGuidance(e, key)
 			e.Cause = decodeErr
 			history.requestID(fact, e.RequestID)
-			history.failure(fact, e, method != http.MethodGet && method != http.MethodHead && idempotencyKey != "" && apiOutcomeUnknown(e))
+			fact.ErrorCode = e.Code
 			if federated {
 				e = redactFederationError(e, key)
 			}
@@ -558,6 +573,15 @@ func (a *App) doAPIRequest(ctx context.Context, baseURL, key, method, path strin
 		}
 		return result, nil
 	}
+}
+
+func allowsEmptyResponse(method, path string, status int) bool {
+	op, known := matchPublicOperation(method, path)
+	if !known {
+		return status == http.StatusNoContent || status == http.StatusResetContent
+	}
+	response, ok := op.Responses[strconv.Itoa(status)]
+	return ok && response["content"] == nil
 }
 
 func rejectAPIRedirect(*http.Request, []*http.Request) error {
@@ -722,7 +746,7 @@ func withIdempotencyRetryContext(err *CLIError, idempotencyKey string) *CLIError
 	if err == nil || !err.requestSent || idempotencyKey == "" {
 		return err
 	}
-	if details, ok := err.Details.(map[string]any); ok && details["outcome"] == "unknown" {
+	if err.ExitCode == ExitUnknown {
 		return err
 	}
 	err.idempotencyKey = idempotencyKey
@@ -749,12 +773,6 @@ func withIdempotencyRetryContext(err *CLIError, idempotencyKey string) *CLIError
 		details["details"] = target
 	}
 	target["idempotency_key"] = idempotencyKey
-	if err.Code == idempotencyOutcomeUnconfirmed {
-		// Use the recovery guidance from the API. Older servers report
-		// after_refresh even when the original payment may have run.
-		err.Details = details
-		return err
-	}
 	serverRemediation, _ := details["remediation"].(map[string]any)
 	remediation, _ := target["remediation"].(map[string]any)
 	retry := remediationRetry(details["remediation"])

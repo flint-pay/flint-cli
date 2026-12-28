@@ -1075,7 +1075,7 @@ func TestSignupDefaultsToCustomerAPI(t *testing.T) {
 			Body:       io.NopCloser(strings.NewReader(`{"error":{"code":"TEST_STOP","message":"synthetic response"}}`)),
 		}, nil
 	})}
-	if exit := app.Run([]string{"signup", "--email", "dev@example.com", "--first-name", "Ada", "--last-name", "Lovelace", "--no-input", "--output", "json"}); exit != ExitAPI || !called {
+	if exit := app.Run([]string{"signup", "--email", "dev@example.com", "--first-name", "Ada", "--last-name", "Lovelace", "--no-input", "--output", "json"}); exit != ExitUnknown || !called {
 		t.Fatalf("signup exit = %d, transport called = %t", exit, called)
 	}
 }

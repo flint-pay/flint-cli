@@ -137,7 +137,7 @@ func TestListenManagedEndpointRepair(t *testing.T) { // AC 3
 					if drift == "version conflict" && patches == 1 {
 						endpoint.Version++
 						w.WriteHeader(409)
-						fmt.Fprint(w, `{"error":{"code":"CONCURRENT_MODIFICATION"}}`)
+						fmt.Fprint(w, refusal("CONCURRENT_MODIFICATION", "not_applied", "after_refresh"))
 						return
 					}
 					endpoint.Status = "active"
@@ -321,7 +321,10 @@ func TestListenSigningSkipsAndDrift(t *testing.T) { // AC 9, 10; full failure ta
 							code = "CONCURRENT_MODIFICATION"
 						}
 						w.WriteHeader(status)
-						_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": code, "param": param, "message": "Bearer DO_NOT_PRINT", "details": []any{map[string]any{"reason": reason, "body": "PRIVATE_SIGNED_BODY", "headers": map[string]any{"Authorization": "SECRET_JWT"}}}}})
+						apiError := fixtureRefusal(code, "not_applied", "none")
+						apiError["param"], apiError["message"] = param, "Bearer DO_NOT_PRINT"
+						apiError["details"] = []any{map[string]any{"reason": reason, "body": "PRIVATE_SIGNED_BODY", "headers": map[string]any{"Authorization": "SECRET_JWT"}}}
+						_ = json.NewEncoder(w).Encode(map[string]any{"error": apiError})
 						return
 					}
 					mockListenDelivery(w, r)

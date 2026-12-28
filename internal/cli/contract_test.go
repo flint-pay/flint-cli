@@ -523,7 +523,7 @@ func TestWaitBoundPrintsLastResourceAndExitSix(t *testing.T) {
 	if json.Unmarshal(stdout.Bytes(), &result) != nil {
 		t.Fatalf("last resource is not JSON: %s", stdout)
 	}
-	if code, _ := lookupPath(result, "error.code"); code != "WAIT_CONDITION_UNMET" {
+	if code, _ := lookupPath(result, "error.code"); code != "WAIT_CONDITION_UNMET" || lookupPathValue(result, "error.outcome") != "not_applied" || lookupPathValue(result, "error.unanswered") != false {
 		t.Fatalf("missing wait error: %s", stdout)
 	}
 	if last, _ := lookupPath(result, "error.details.last.data.payment_intent.payment_intent_id"); last != "pi_123" {

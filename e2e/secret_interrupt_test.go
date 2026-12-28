@@ -115,7 +115,7 @@ func TestInterruptedSecretWrite(t *testing.T) {
 					t.Fatalf("missing secret: %v %v %s", err, readErr, &log)
 				}
 			} else {
-				if cmd.ProcessState.ExitCode() != 5 || !strings.Contains(log.String(), "outcome is unknown") {
+				if cmd.ProcessState.ExitCode() != 7 || !strings.Contains(log.String(), "outcome is unknown") {
 					t.Fatalf("unexpected cancellation: %v %s", err, &log)
 				}
 				if _, err := os.Stat(path); !os.IsNotExist(err) {
@@ -213,7 +213,7 @@ func TestAppliedWriteBrokenPipe(t *testing.T) {
 	cmd.Stdout = w
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err == nil || cmd.ProcessState.ExitCode() != 3 || strings.Contains(stderr.String(), "issued-fixture") {
+	if err := cmd.Run(); err == nil || cmd.ProcessState.ExitCode() != 7 || strings.Contains(stderr.String(), "issued-fixture") {
 		t.Fatalf("pipe exit: %v %s", err, &stderr)
 	}
 	for _, want := range []string{"request succeeded", "Do not send it again", "demo_example", path, `"retryable":false`} {

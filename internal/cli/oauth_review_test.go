@@ -58,7 +58,7 @@ func TestOAuthReviewLogoutRequiresCompletedRevocation(t *testing.T) {
 			app, out, _ := testApp(t, server.URL)
 			t.Setenv("FLINT_API_KEY", "")
 			stored := installTestOAuth(t, app, testOAuthCredential(t, server.URL, time.Now().Add(time.Hour)))
-			if exit := app.Run([]string{"auth", "logout", "--confirm", "--output", "json"}); exit != ExitAuth || stored() == "" {
+			if exit := app.Run([]string{"auth", "logout", "--confirm", "--output", "json"}); exit != ExitUnknown || stored() == "" {
 				t.Fatalf("logout accepted incomplete revocation: exit=%d out=%s", exit, out)
 			}
 		})

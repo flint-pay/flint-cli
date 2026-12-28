@@ -176,15 +176,16 @@ func TestSignupCancellationStopsBeforeKeyIssuance(t *testing.T) {
 		if r.URL.Path != "/v1/onboarding/start" {
 			t.Errorf("signup continued after cancellation: %s", r.URL.Path)
 		}
+		_, _ = io.Copy(io.Discard, r.Body)
 		cancel()
-		io.WriteString(w, `{"data":{"verification_token":"synthetic"}}`)
+		<-r.Context().Done()
 	}))
 	defer server.Close()
 	app, out, stderr := testApp(t, server.URL)
 	t.Setenv("FLINT_API_KEY", "")
 	app.Context = ctx
 	app.StoreCredential = func(string, string) error { t.Error("canceled signup stored a credential"); return nil }
-	if exit := app.Run(signupRegressionArgs()); exit != ExitNetwork || calls.Load() != 1 {
+	if exit := app.Run(signupRegressionArgs()); exit != ExitUnknown || calls.Load() != 1 {
 		t.Fatalf("exit=%d calls=%d stdout=%s stderr=%s", exit, calls.Load(), out, stderr)
 	}
 }

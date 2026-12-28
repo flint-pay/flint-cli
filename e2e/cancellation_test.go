@@ -39,24 +39,24 @@ for action in ('ctrl-c', 'sigint', 'sigterm', 'enter'):
             os.chdir(home)
             env = {k: v for k, v in os.environ.items() if not k.startswith('FLINT_')}
             env.update(HOME=home, XDG_CONFIG_HOME=home)
+            # The interactive child must not inherit a background runner's
+            # ignored SIGINT. The CLI intentionally honors that disposition.
+            signal.signal(signal.SIGINT, signal.SIG_DFL)
             os.execve(sys.argv[1], [sys.argv[1], 'auth', 'import'], env)
         os.close(slave)
         try:
             output = b''
-            deadline = time.monotonic() + 3
-            while time.monotonic() < deadline:
-                if select.select([master], [], [], .05)[0]:
-                    output += os.read(master, 4096)
-                if b'Flint API key:' in output and not termios.tcgetattr(master)[3] & termios.ECHO:
-                    break
+            # The CLI publishes the prompt after disabling echo. Wait for
+            # that event instead of polling terminal state against a clock.
+            while b'Flint API key:' not in output:
+                output += os.read(master, 4096)
+            assert not termios.tcgetattr(master)[3] & termios.ECHO, 'prompt appeared before echo was off'
+            if action in ('ctrl-c', 'enter'):
+                os.write(master, b'synthetic-password' + (b'\x03' if action == 'ctrl-c' else b'\r'))
             else:
-                raise AssertionError('password prompt did not disable echo')
-            os.write(master, b'synthetic-password')
-            if action == 'ctrl-c':
-                os.write(master, b'\x03')
-            elif action == 'enter':
-                os.write(master, b'\r')
-            else:
+                # A signal can overtake bytes still queued on a PTY and
+                # restore echo before the kernel processes them. Exercise
+                # external signals while the child waits at an empty prompt.
                 os.kill(pid, signal.SIGINT if action == 'sigint' else signal.SIGTERM)
             deadline = time.monotonic() + 3
             while time.monotonic() < deadline:

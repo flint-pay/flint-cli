@@ -29,6 +29,14 @@ func (a *App) executeAPI(ctx context.Context, cmd *Command, runOpts *Options, re
 	}
 	ctx = withPartnerTarget(ctx, key, resolved)
 	ctx = context.WithValue(ctx, responseContractKey{}, cmd)
+	// Pin the target even when it came from the environment or project file.
+	recovery := opts
+	recovery.Profile = resolved.ProfileName
+	recovery.Merchant, recovery.Sandbox = resolved.MerchantGuard, resolved.SandboxGuard
+	if authContext.OAuthGrantID != "" && !environmentCredentialActive() {
+		recovery.ContextID = authContext.ContextID
+	}
+	ctx = context.WithValue(ctx, terminalPolicyKey{}, terminalPolicy{reveal: opts.Reveal, opts: &recovery})
 	if cmd.OperationID == "createLicenseKeyPoolKeys" && len(opts.Raw["file"]) > 0 {
 		return a.executeLicenseKeyFile(ctx, cmd, opts, resolved, authContext, key, baseURL)
 	}
@@ -90,9 +98,6 @@ func (a *App) executeAPI(ctx context.Context, cmd *Command, runOpts *Options, re
 		masked, _ := maskResponse("", preview, true)
 		return masked, nil
 	}
-	if a.mcpGate == nil {
-		ctx = context.WithValue(ctx, terminalPolicyKey{}, terminalPolicy{reveal: opts.Reveal, opts: &opts})
-	}
 	if cmd.CanonicalName == "listen" {
 		return a.executeListen(ctx, cmd, opts, req, key, baseURL)
 	}
@@ -112,7 +117,7 @@ func (a *App) executeAPI(ctx context.Context, cmd *Command, runOpts *Options, re
 		return a.terminalResponse(cmd, opts, req.ArrayEditValue), nil
 	}
 	resp, e := a.doRequestWithin(ctx, opts.Timeout, baseURL, key, req.Method, req.Path, req.Body, req.IdempotencyKey, opts.Debug)
-	if e != nil && e.Code == "VERSION_CONFLICT" && hasArrayEdits(cmd, opts) {
+	if e != nil && e.ExitCode != ExitUnknown && e.Code == "VERSION_CONFLICT" && hasArrayEdits(cmd, opts) {
 		retryOpts := opts
 		if opts.Input != "" {
 			input, _ := json.Marshal(req.OriginalInput)

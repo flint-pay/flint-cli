@@ -154,10 +154,10 @@ func (a *App) printTreeRootHelp(all bool) {
 	fmt.Fprintln(a.Stdout, "\nScripts and AI agents:")
 	for _, line := range []string{
 		"--output json (or FLINT_OUTPUT=json) prints JSON results and errors on stdout and never prompts.",
-		"Exit codes: 0 ok, 1 API error, 2 usage, 3 auth or config, 4 confirmation required, 5 network, 6 wait unmet, 70 internal error.",
+		"Exit codes: 0 ok, 1 API error, 2 usage, 3 auth or config, 4 confirmation required, 5 network, 6 wait unmet, 7 outcome unknown, 70 internal error.",
 		"--field, --select, and --wait-for take paths inside the resource; --jq sees the whole response.",
 		"Lists return one page: pass --page-token, or use --all or --limit N.",
-		"Reuse --idempotency-key when retrying a write that timed out.",
+		"On exit 7, check the result first. Keep the same --idempotency-key for any retry.",
 	} {
 		fmt.Fprintln(a.Stdout, "  "+line)
 	}

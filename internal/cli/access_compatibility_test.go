@@ -110,7 +110,7 @@ func TestAccessCompatibilitySignupFallbackOnlyOn404(t *testing.T) {
 				bodies = append(bodies, body)
 				if r.URL.Path == "/v1/sandboxes/test_new/api-keys" && status != 200 {
 					w.WriteHeader(status)
-					fmt.Fprint(w, `{"error":{"code":"ISSUANCE_REFUSED","message":"refused","remediation":{"retry":"none"}}}`)
+					fmt.Fprint(w, refusal("ISSUANCE_REFUSED", "not_applied", "none"))
 					return
 				}
 				fmt.Fprint(w, `{"data":{"api_key_id":"key_new","merchant_id":"mer_new","secret_key":"flint_test_synthetic_new"}}`)
@@ -179,7 +179,7 @@ func TestAccessCompatibilitySignupFallbackFailureStops(t *testing.T) {
 		}
 		paths = append(paths, r.URL.Path)
 		w.WriteHeader(http.StatusNotFound)
-		fmt.Fprint(w, `{"error":{"code":"NOT_FOUND","message":"no such route"}}`)
+		fmt.Fprint(w, refusal("NOT_FOUND", "not_applied", "none"))
 	})
 	exit, _ := runJSON(t, app, out, append(append([]string{}, signupFlowStartArgs...), "--verification-code", "123456", "--no-input")...)
 	if exit == ExitOK || !reflect.DeepEqual(paths, []string{"/v1/sandboxes/test_new/api-keys", "/v1/api-keys"}) {

@@ -7,7 +7,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 )
 
 func mcpActionAPIError(code, retry string, details []any) *CLIError {
@@ -87,6 +86,7 @@ func TestMCPActionsRetryAndRecoveryUseCurrentTools(t *testing.T) {
 	refund := mustMCPTool(t, app, "refunds.create")
 	unknown := networkError("CLIENT_TIMEOUT", "The request timed out.", nil)
 	unknown.requestSent = true
+	unknown.ExitCode = ExitUnknown
 	unknown.Details = map[string]any{"outcome": "unknown", "idempotency_key": "refund-key"}
 	actions = app.mcpNextActions(refund, map[string]any{"payment_intent_id": "pi_synthetic"}, opts, policy, unknown, "sandbox")
 	read := actions[0]["call"].(map[string]any)
@@ -145,7 +145,7 @@ func TestMCPRefreshAndReadRetriesDoNotLoseTheirResource(t *testing.T) {
 	unavailable.HTTPStatus = 503
 	result := app.mcpCommandError(read, map[string]any{"customer_id": "cus_synthetic"}, defaultOptions(), mcpCallResult{cliError: unavailable, exit: unavailable.ExitCode}, policy, "")
 	envelope := mcpErrorJSON(t, result)
-	if lookupPathValue(envelope, "cli.outcome") != nil || lookupPathValue(envelope, "cli.next_actions.0.call.arguments.operation") != "customers.get" {
+	if lookupPathValue(envelope, "cli.outcome") != "not_applied" || lookupPathValue(envelope, "cli.unanswered") != false || lookupPathValue(envelope, "cli.next_actions.0.call.arguments.operation") != "customers.get" {
 		t.Fatal(envelope)
 	}
 }
@@ -154,17 +154,17 @@ func TestMCPUnconfirmedOrderPayKeepsServerRecoveryRead(t *testing.T) {
 	app, _, _ := testApp(t, "")
 	cmd := mustMCPTool(t, app, "orders.pay")
 	raw := map[string]any{
-		"type": "conflict_error", "code": idempotencyOutcomeUnconfirmed, "message": "The payment outcome is unclear.",
+		"type": "conflict_error", "code": "IDEMPOTENCY_OUTCOME_UNCONFIRMED", "message": "The payment outcome is unclear.",
 		"remediation": map[string]any{"retry": "after_refresh", "next_actions": []any{
 			map[string]any{"action_type": "list_order_payment_attempts", "method": "GET", "url": "/v1/orders/ord_synthetic/payment-attempts?idempotency_key=original-pay"},
 		}},
 	}
 	e := apiErrorFromResponse(&apiResponse{Status: 409, Value: map[string]any{"error": raw}})
-	withIdempotencyRetryContext(e, "original-pay")
+	e.ExitCode, e.idempotencyKey = ExitUnknown, "original-pay"
 	args := map[string]any{"order_id": "ord_synthetic"}
 	opts := defaultOptions()
 	actions := app.mcpNextActions(cmd, args, opts, app.mcpPolicy(opts), e, "sandbox")
-	if len(actions) != 1 || strings.Contains(fmt.Sprint(actions), "Use a new idempotency_key") ||
+	if len(actions) == 0 || strings.Contains(fmt.Sprint(actions), "Use a new idempotency_key") ||
 		lookupPathValue(actions[0], "call.arguments.operation") != "orders.payment-attempts.list" ||
 		lookupPathValue(actions[0], "call.arguments.arguments.idempotency_key") != "original-pay" {
 		t.Fatal(actions)
@@ -208,8 +208,8 @@ func TestMCPUnknownOutcomeKeepsCredentialAndRecoveryActions(t *testing.T) {
 	cmd := mustMCPTool(t, app, "refunds.create")
 	for _, code := range []string{"INSUFFICIENT_SCOPE", "INVALID_CREDENTIAL"} {
 		refused := mcpActionAPIError(code, "none", []any{map[string]any{"missing_scopes": []any{"commerce.refunds.write"}}})
-		history := requestHistory{sent: true, started: time.Now(), attempts: []*requestAttempt{{ErrorCode: "CLIENT_TIMEOUT"}, {ErrorCode: code}}, uncertain: networkError("CLIENT_TIMEOUT", "The first request timed out.", context.DeadlineExceeded)}
-		unknown := history.finalError(context.Background(), refused, "POST", "/v1/refunds", "uncertain-refund-key")
+		history := requestHistory{sent: true, writeOutcome: writeOutcome{true, true}, attempts: []*requestAttempt{{ErrorCode: "CLIENT_TIMEOUT"}, {ErrorCode: code}}}
+		unknown := history.finalError(context.Background(), refused, "POST", "/v1/refunds", "uncertain-refund-key", nil)
 		unknown.requestSent = true
 		result := app.mcpCommandError(cmd, map[string]any{"payment_intent_id": "pi_synthetic", "refund_type": "full"}, defaultOptions(), mcpCallResult{cliError: unknown, exit: unknown.ExitCode}, app.mcpPolicy(defaultOptions()), "")
 		envelope := mcpErrorJSON(t, result)

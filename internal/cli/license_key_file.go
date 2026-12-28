@@ -86,7 +86,9 @@ func licenseKeyUploadError(e *CLIError, seed, batchKey string, batch int, counts
 	nested, _ := details["details"].(map[string]any)
 	// Preserve request diagnostics and server remediation. Remove the CLI's
 	// single-request retry commands because --file takes the import seed.
-	e.idempotencyKey = ""
+	if e.ExitCode != ExitUnknown {
+		e.idempotencyKey = ""
+	}
 	for _, target := range []map[string]any{details, nested} {
 		remediation, _ := target["remediation"].(map[string]any)
 		actions, _ := remediation["next_actions"].([]any)

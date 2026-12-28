@@ -5,11 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"net/http"
 	"net/url"
-	"strconv"
+	"regexp"
 	"strings"
-	"time"
 )
 
 // Three attempts bound both retry work and the diagnostics kept for recovery.
@@ -20,12 +18,15 @@ type requestAttempt struct {
 	ErrorCode  string `json:"error_code,omitempty"`
 }
 
+// A resumed signup reuses the verification request saved before dispatch.
+type priorWriteKey struct{}
+
 type requestHistory struct {
-	sent       bool
-	started    time.Time
+	server string
+	sent   bool
+	writeOutcome
 	attempts   []*requestAttempt
 	requestIDs []string
-	uncertain  *CLIError
 }
 
 func (h *requestHistory) requestID(fact *requestAttempt, id string) {
@@ -41,11 +42,50 @@ func (h *requestHistory) requestID(fact *requestAttempt, id string) {
 	h.requestIDs = append(h.requestIDs, id)
 }
 
-func (h *requestHistory) failure(fact *requestAttempt, e *CLIError, uncertain bool) {
-	fact.ErrorCode = e.Code
-	if uncertain && h.uncertain == nil {
-		h.uncertain = e
+// A write is unanswered as soon as it might have reached Flint. Only a
+// complete reply can narrow that uncertainty. Reads and preflight failures
+// leave both flags false.
+type writeOutcome struct {
+	unknown, unanswered bool
+}
+
+func (e *CLIError) outcome() string {
+	if e.ExitCode == ExitUnknown {
+		return "unknown"
 	}
+	return "not_applied"
+}
+
+var (
+	flintErrorCode = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
+	flintRequestID = regexp.MustCompile(`^req_[0-7][0-9A-HJKMNP-TV-Z]{25}$`)
+	oauthErrorCode = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+)
+
+// Proxy JSON can contain its own error object. Require the standard Flint
+// envelope before trusting either the refusal or its outcome.
+func (previous writeOutcome) answer(value any, form, replayed bool) writeOutcome {
+	raw := mcpObject(value)["error"]
+	if code, ok := raw.(string); form && ok && oauthErrorCode.MatchString(code) {
+		return writeOutcome{unknown: true, unanswered: previous.unanswered}
+	}
+	e := mcpObject(raw)
+	code, _ := e["code"].(string)
+	id, _ := e["request_id"].(string)
+	_, message := e["message"].(string)
+	_, retry := mcpObject(e["remediation"])["retry"].(string)
+	if !flintErrorCode.MatchString(code) || !flintRequestID.MatchString(id) || !message || !retry {
+		return writeOutcome{true, true}
+	}
+	for _, name := range []string{"type", "error_source", "doc_url"} {
+		if text, _ := e[name].(string); text == "" {
+			return writeOutcome{true, true}
+		}
+	}
+	if e["outcome"] == "not_applied" && (!previous.unknown || replayed) {
+		return writeOutcome{}
+	}
+	return writeOutcome{unknown: true, unanswered: previous.unanswered}
 }
 
 func transportTimedOut(err error) bool {
@@ -59,56 +99,24 @@ func connectionFailedBeforeSend(err error) bool {
 	return errors.As(err, &operation) && operation.Op == "dial" || errors.As(err, &dns)
 }
 
-const idempotencyOutcomeUnconfirmed = "IDEMPOTENCY_OUTCOME_UNCONFIRMED"
-
-func apiOutcomeUnknown(e *CLIError) bool {
-	if e.HTTPStatus >= 500 && e.HTTPStatus <= 599 || e.Code == "IDEMPOTENCY_KEY_IN_PROGRESS" || e.Code == "IDEMPOTENCY_RECOVERY_REQUIRED" {
-		return true
+func (o writeOutcome) explanation() string {
+	if o.unanswered {
+		return "At least one attempt received no usable answer. The outcome is unknown."
 	}
-	apiError, _ := e.Details.(map[string]any)
-	if apiError["reason"] == "outcome_unknown" {
-		return true
-	}
-	switch details := apiError["details"].(type) {
-	case []any:
-		for _, item := range details {
-			if detail, ok := item.(map[string]any); ok && detail["reason"] == "outcome_unknown" {
-				return true
-			}
-		}
-	case map[string]any:
-		return details["reason"] == "outcome_unknown"
-	}
-	return false
+	return "Flint refused the request but could not rule out changes. The outcome is unknown."
 }
 
-func (h *requestHistory) finalError(ctx context.Context, e *CLIError, method, path, key string) *CLIError {
-	if e.Code == idempotencyOutcomeUnconfirmed {
-		// A recovery response gives the caller more information than a
-		// transport timeout from an earlier attempt with the same key.
-		return e
+func (h *requestHistory) finalError(ctx context.Context, e *CLIError, method, path, key string, body []byte) *CLIError {
+	e.requestSent = h.sent
+	if !h.unknown {
+		return withIdempotencyRetryContext(e, key)
 	}
-	canceled := errors.Is(e.Cause, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) && errorRetryable(e)
-	timedOut := transportTimedOut(e.Cause) || errors.Is(ctx.Err(), context.DeadlineExceeded) && errorRetryable(e)
-	// A later refused attempt (including an auth or throttle response before
-	// idempotency replay) cannot settle an earlier write's unknown outcome.
-	write := method != http.MethodGet && method != http.MethodHead
-	uncertain := h.uncertain != nil && (write || e.ExitCode == ExitNetwork)
-	uncertain = uncertain || write && key != "" && apiOutcomeUnknown(e)
-	if !h.sent || len(h.attempts) == 0 || !(canceled || timedOut || uncertain) {
-		return e
-	}
-
-	elapsed := time.Since(h.started)
-	seconds := strings.TrimRight(strings.TrimRight(strconv.FormatFloat(elapsed.Seconds(), 'f', 3, 64), "0"), ".")
-	code, message := "CLIENT_TIMEOUT", "No definite result was received after "+seconds+" seconds."
-	if timedOut || h.uncertain != nil && transportTimedOut(h.uncertain.Cause) {
-		message = "The request timed out after " + seconds + " seconds."
-	}
-	if canceled {
-		code, message = "CLIENT_CANCELED", "The request was canceled after "+seconds+" seconds."
-	}
-	message += " Its outcome is unknown."
+	e.ExitCode = ExitUnknown
+	e.unanswered = h.unanswered
+	e.idempotencyKey = key
+	retryable := false
+	e.retryable = &retryable
+	message := h.explanation() + " Do not start a replacement."
 	reads := recoveryReads(method, path, key)
 	if len(reads) > 0 {
 		routes := make([]string, 0, len(reads))
@@ -119,8 +127,10 @@ func (h *requestHistory) finalError(ctx context.Context, e *CLIError, method, pa
 	} else {
 		message += " Read the affected resources and request logs before retrying."
 	}
-	if write && key != "" && !unknownRawOperation(responseContract(ctx)) {
-		message += " A retry with the same idempotency key is safe and returns the original result."
+	if key == "" || unknownRawOperation(responseContract(ctx)) {
+		message += " This route has no known replay guarantee."
+	} else {
+		message += " If you retry, use the same credential and idempotency key."
 	}
 	for _, read := range reads {
 		if strings.Contains(read["path"], "idempotency_key=") {
@@ -133,30 +143,20 @@ func (h *requestHistory) finalError(ctx context.Context, e *CLIError, method, pa
 		"request_ids": append([]string{}, h.requestIDs...), "recovery_reads": reads,
 		"remediation": map[string]any{"retry": "none"},
 	}
-	if write && key != "" {
+	if key != "" {
 		details["idempotency_key"] = key
-		details["remediation"].(map[string]any)["next_actions"] = []any{map[string]any{"reason_message": "Idempotency key: " + key}}
+		policy, _ := ctx.Value(terminalPolicyKey{}).(terminalPolicy)
+		e.retryCommand = policy.recoveryCommand(h.server, method, path, key, body)
+		details["retry_command"] = e.retryCommand
+		if strings.HasSuffix(e.retryCommand, "--input -") {
+			message += " Supply the original JSON request body on stdin."
+		}
 	}
-	// Keep the last API error, including its own retry remedy, separate from the
-	// CLI's unknown-outcome policy. Do not replace an in-progress API remedy.
-	if e.ExitCode != ExitNetwork && e.Details != nil {
+	if e.Details != nil {
 		details["last_error"] = e.Details
 	}
-	cause := e.Cause
-	if cause == nil && h.uncertain != nil {
-		cause = h.uncertain.Cause
-	}
-	result := networkError(code, message, cause)
-	result.apiError = e.apiError
-	if result.apiError == nil && h.uncertain != nil {
-		result.apiError = h.uncertain.apiError
-	}
-	result.Details, result.HTTPStatus, result.RequestID, result.RetryAfterMs = details, e.HTTPStatus, e.RequestID, e.RetryAfterMs
-	if result.RequestID == "" && len(h.requestIDs) > 0 {
-		result.RequestID = h.requestIDs[len(h.requestIDs)-1]
-	}
-	retryable := false
-	result.retryable = &retryable
+	e.Details = details
+	e.Message += " " + message
 	// Human output includes the same bounded attempt facts as JSON.
 	facts := make([]string, 0, len(h.attempts))
 	for i, fact := range h.attempts {
@@ -172,8 +172,8 @@ func (h *requestHistory) finalError(ctx context.Context, e *CLIError, method, pa
 		}
 		facts = append(facts, summary)
 	}
-	result.Message += fmt.Sprintf(" Attempts (%d): %s.", len(facts), strings.Join(facts, "; "))
-	return result
+	e.Message += fmt.Sprintf(" Attempts (%d): %s.", len(facts), strings.Join(facts, "; "))
+	return e
 }
 
 // Match the actual operation, including flint api calls. CLI command names and

@@ -73,7 +73,7 @@ func TestSignupReviewGenericValidationCanBeCorrected(t *testing.T) {
 			keys = append(keys, r.Header.Get("Idempotency-Key"))
 			if len(codes) == 1 {
 				w.WriteHeader(http.StatusBadRequest)
-				fmt.Fprint(w, `{"error":{"code":"INVALID_REQUEST","message":"Validation failed."}}`)
+				fmt.Fprint(w, refusal("INVALID_REQUEST", "not_applied", "none"))
 				return
 			}
 			fmt.Fprint(w, `{"data":{"onboarding_session_token":"synthetic-session"}}`)

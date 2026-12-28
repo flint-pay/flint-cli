@@ -505,6 +505,10 @@ func (a *App) runMCPCommand(ctx context.Context, cmd *Command, args map[string]a
 				outcome.secrets = nil
 			}
 			projected, warning, transformErr := mcpProjectResult(childCtx, cmd, result, transformOptions)
+			if transformErr != nil && !transformOptions.DryRunClient() && mcpResultIsWrite(cmd, args) {
+				// A projection error must not invite a second write.
+				projected, warning, transformErr = result, "The write succeeded. Returning the full result because output selection failed.", nil
+			}
 			if transformErr != nil {
 				outcome.cliError, outcome.value, outcome.exit = transformErr, mcpCLIErrorEnvelope(transformErr), transformErr.ExitCode
 				return outcome

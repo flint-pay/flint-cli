@@ -311,9 +311,9 @@ The managed endpoint stays registered after the listener exits so its ID remains
 
 Without `--forward-to`, `listen` prints events with secrets hidden by default. `--forward-to` accepts localhost, loopback IPs, and `host.docker.internal`. Signed frames stay in memory and are never printed or saved. The local `--webhook-secret`, `--print-secret`, and `FLINT_WEBHOOK_SECRET` signing path is retired; remove those flags and configure your receiver for its registered endpoint's default JWT verification.
 
-`listen --event-type` accepts repeated flags and comma-separated values, including newer server event names. The listener record returns `event_type` as an array, plus `webhook_endpoint_id`, `webhook_endpoint_source` (`created`, `reused`, or `flag`), and `issuer` when forwarding. Without an explicit filter, forwarding follows the endpoint's enabled events. Explicit types must be enabled on that endpoint. Filters over 50 types run only on the client. Signing refusals for individual events emit `skipped` records and advance the cursor; skips do not count toward `--max-events`. The checkpoint includes `skipped`. Local delivery is at-least-once, so handlers should deduplicate by webhook event ID. Transport errors, timeouts, 429 and 5xx receive up to three delivery attempts with 1-second and 2-second delays, extended by `Retry-After` when present. Each delivery attempt requests a fresh signed frame; expired frames are re-signed before forwarding. Signing retries transient API failures with backoff until the listener stops. Signing throttles honor `Retry-After-Ms` when present and fall back to `Retry-After`. A `409 LIMIT_REACHED` stops the listener and reports `resets_at` so you can resume after the daily quota resets. Receiver response bodies are omitted from diagnostics because they may echo signed data.
+`listen --event-type` accepts repeated flags and comma-separated values, including newer server event names. The listener record returns `event_type` as an array, plus `webhook_endpoint_id`, `webhook_endpoint_source` (`created`, `reused`, or `flag`), and `issuer` when forwarding. Without an explicit filter, forwarding follows the endpoint's enabled events. Explicit types must be enabled on that endpoint. Filters over 50 types run only on the client. Confirmed signing refusals for individual events can emit `skipped` records and advance the cursor; skips do not count toward `--max-events`. The checkpoint includes `skipped`. Local delivery is at-least-once, so handlers should deduplicate by webhook event ID. Transport errors, timeouts, 429 and 5xx receive up to three delivery attempts with 1-second and 2-second delays, extended by `Retry-After` when present. Each delivery attempt requests a fresh signed frame; expired frames are re-signed before forwarding. Signing retries transient API failures with backoff until the listener stops. Signing throttles honor `Retry-After-Ms` when present and fall back to `Retry-After`. A `409 LIMIT_REACHED` stops the listener and reports `resets_at` so you can resume after the daily quota resets. Receiver response bodies are omitted from diagnostics because they may echo signed data.
 
-With `--max-events` or `--for`, it exits 1 if any delivery failed, 5 if it never connected, and 6 if fewer than `--max-events` events arrived before `--for` ended. The checkpoint's `replay_cursor` resumes from the first failed delivery with `--cursor`; a signing failure leaves the checkpoint before the unsigned event. `--save-to -` writes a downloaded file to stdout.
+With `--max-events` or `--for`, it exits 1 if any delivery failed, 5 if it never connected, and 6 if fewer than `--max-events` events arrived before `--for` ended. An unresolved API write exits 7 even if the listener stops during signing. The checkpoint's `replay_cursor` resumes from the first failed delivery with `--cursor`; a signing failure leaves the checkpoint before the unsigned event. `--save-to -` writes a downloaded file to stdout.
 
 Create a webhook endpoint with JWT signing (the default):
 
@@ -509,7 +509,7 @@ If you press Ctrl-C while waiting for a one-time secret, Flint keeps waiting and
 
 Flint rejects `--field` for a known hidden field before sending the request unless you add `--reveal`. If Flint first recognizes a secret in the response, it exits with an error instead of printing the marker as the selected value. Flint checks `--jq` syntax before sending a request.
 
-If output fails after a successful write, Flint exits with code 3 and reports the resource ID and saved file path when available. Don't repeat the write. If a jq error hides a one-time secret you requested with `--reveal`, follow the recovery instructions in the error. Use the idempotency key Flint prints to retrieve the response without `--jq`.
+If output fails after a successful write, Flint exits with code 7 and reports the resource ID and saved file path when available. Don't repeat the write. If a jq error hides a one-time secret you requested with `--reveal`, follow the recovery instructions in the error. Use the idempotency key Flint prints to retrieve the response without `--jq`.
 
 `flint auth token` and `flint license-keys reveal` print the requested credential. `flint webhook-endpoints sign-delivery` prints the signed body and headers. Invoice PDFs contain the shareable invoice link. You can still use `--save-to invoice.pdf` or pipe the bytes with `--save-to -` without adding `--reveal`.
 
@@ -527,13 +527,66 @@ Run `flint history` to list recent resource IDs. Pass the ID to the next command
 
 `FLINT_OUTPUT` accepts human, json, or ndjson (streams and paginated lists), case-insensitively. Its ndjson setting falls back to JSON for other commands; explicit `--output ndjson` requires a stream or paginated list. `FLINT_NO_INPUT` accepts `1`, `true`, `yes`, and `on`, case-insensitively. Boolean flags accept `--flag=true` and `--flag true` forms.
 
-JSON errors use `{"error": {...}}` with `type`, `code`, `message`, optional `param`, object-shaped `details`, and `request_id` when available. HTTP responses add `http_status`. `retryable` is true when sending the same request again is safe and may succeed: no usable response arrived, or Flint returned `remediation.retry: "same_request"`. Responses without a Flint error envelope retry on HTTP 429, 500, 502, 503, or 504. `--timeout` (fixed at MCP server startup) is the total request budget, including retries, and defaults to 150 seconds for every API operation. Each attempt gets the remaining budget. Reads and keyed writes make at most 3 attempts within that budget, honoring `Retry-After` and using jittered backoff otherwise. Writes that take no key are sent once. CLI remediation appears at `error.remediation` and also at `error.details.remediation` for compatibility. Unknown-command and unknown-flag details contain `input` and a `suggestions` array, which can be empty. Failed waits return `WAIT_CONDITION_UNMET` or `WAIT_CONDITION_IMPOSSIBLE` with `details.conditions`, `details.observed`, and `details.last`. Exit codes are 0 success, 1 API or webhook delivery error, 2 usage, 3 auth/config (including HTTP 403), 4 confirmation required, 5 network/timeout (including streams that never connect), 6 wait or expected event count unmet, and 70 internal error.
+### Handle errors and retries
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Success |
+| 1 | API refusal, invalid response, or webhook delivery error |
+| 2 | Invalid command, arguments, or input |
+| 3 | Authentication, permissions, or configuration error |
+| 4 | Confirmation required |
+| 5 | Network failure, timeout, or cancellation with no write applied |
+| 6 | Wait condition or expected event count unmet |
+| 7 | A write may have taken effect. Check before retrying. |
+| 70 | Internal CLI error |
+
+Check `error.outcome` before following retry advice. For `GET`, `HEAD`, or a request that never went out, the value is `not_applied`. After a write, only a Flint error that explicitly says `not_applied` can rule out a change. A missing or unfamiliar value means `unknown`, even on a 4xx response. Exit 7 takes precedence over the usual exit code.
+
+- With `unknown` and `error.unanswered: false`, Flint refused the write but couldn't rule out changes.
+- With `unknown` and `error.unanswered: true`, at least one attempt got no usable answer. This includes a lost connection, an unreadable response, a redirect, or a proxy error.
+- If `error.details.request_succeeded` is true, the write succeeded and local output failed. Don't send the write again.
+
+A later refusal, local error, or interrupt can't settle an earlier uncertain attempt. Only success or a Flint `not_applied` response with `Idempotency-Replayed: true` settles it. Each CLI invocation tracks its own attempts. A failed check in a new invocation says nothing about the earlier write.
+
+On 7, inspect the resource and request logs first. For keyed writes, `error.details.idempotency_key` holds the key sent and `error.details.retry_command` shows how to repeat the request. Review the command before running it. For `--input -`, supply the original JSON on stdin. Flint omits sensitive, unrecognized, or large inputs from the command. Keyless writes and raw routes outside the API snapshot have no replay guarantee. Never start a replacement while the first write is unresolved.
+
+`error.details.recovery_reads` lists available checks. For a payment confirmation or capture, read the payment intent. For an order payment, read the order and list payment attempts by key. For a refund, list refunds by key. An empty list doesn't prove the write had no effect.
+
+Save one key per action before sending. Keep the same credential, environment, target, key, and request body. This example retries a network failure once and stops on 7 so you can check the result. Set `CUSTOMER_CREATE_KEY` to the key you saved and keep `customer.json` unchanged.
+
+```sh
+create_customer() {
+  flint customers create --input customer.json --output json \
+    --idempotency-key "${CUSTOMER_CREATE_KEY:?Set the saved key}"
+}
+
+status=0
+create_customer > result.json || status=$?
+if [ "$status" -eq 5 ] && jq -e '.error.retryable == true' result.json >/dev/null
+then
+  sleep 2
+  status=0
+  create_customer > result.json || status=$?
+fi
+if [ "$status" -eq 7 ]
+then
+  jq '.error | {message, unanswered, details}' result.json >&2
+fi
+exit "$status"
+```
+
+JSON errors include `type`, `code`, `message`, `outcome`, `unanswered`, `retryable`, and `details` under `error`. Look for `param`, `request_id`, `http_status`, and `retry_after_ms` when available. Unknown commands and flags include the input and suggestions. Failed waits include the conditions, observed values, and last resource. For pagination, `--wait-for`, `listen`, and `trigger`, the outcome describes the failed request. Earlier steps can still have succeeded.
+
+`--timeout` defaults to 150 seconds per operation, including retries. MCP sets this budget at server startup. The CLI makes up to three attempts for reads and documented keyed writes, honoring `Retry-After` or backing off with jitter. It can retry a connection failure, a Flint `same_request` response, or a response without a Flint envelope on HTTP 429, 500, 502, 503, or 504. The HTTP transport never retries a write on its own.
+
+An unresolved write has `retryable: false`. Check `details.attempt_count`, `details.attempts`, `details.request_ids`, and `details.last_error` for diagnostics. The last response can describe just one attempt. For `not_applied`, follow `error.remediation.retry`. With `same_request`, back off and repeat the identical request. With `after_refresh`, follow `next_steps` or read the current state and rebuild with a new key. With `none`, don't retry automatically. Local timeout and cancellation codes are `CLIENT_TIMEOUT` and `CLIENT_CANCELED`. Invalid local API keys use `CREDENTIAL_FORMAT_INVALID`.
 
 Credential class failures exit 3 with `BUYER_CREDENTIAL_REQUIRED`, `MERCHANT_CREDENTIAL_REQUIRED`, or `PARTNER_ACCESS_NOT_ALLOWED`, type `authentication_error`, accepted schemes and the selected credential source in `details`, and `remediation.retry: "none"`. They include `cli.origin: "cli"` and `error.error_source: "caller"`, with no request ID because no request was sent.
 
-CLI-local timeout and cancellation codes are `CLIENT_TIMEOUT` and `CLIENT_CANCELED`. Invalid local API-key formats use `CREDENTIAL_FORMAT_INVALID`; API responses named `INVALID_CREDENTIAL` pass through unchanged. When retries end without a definite result after a timeout or ambiguous transport failure, or a keyed write ends on a 5xx, `IDEMPOTENCY_KEY_IN_PROGRESS`, `IDEMPOTENCY_RECOVERY_REQUIRED`, or reason `outcome_unknown`, the error reports `details.outcome: "unknown"`, `details.retry: "none"`, and `retryable: false`. It retains `details.idempotency_key` for writes, `attempt_count`, per-attempt `duration_ms`, HTTP statuses and error codes, the `request_ids` seen, and `recovery_reads`. A final API error is retained unchanged in `details.last_error`, including its own remediation. Confirm and capture recover by reading the payment intent; order pay reads the order and its payment attempts filtered by the key; refund create lists refunds filtered by the key. An empty recovery list does not prove that the write had no effect. Read before deciding whether to call the write again. For operations in the snapshot that accept idempotency keys, retrying with the same key is safe and returns the original result. Unknown raw routes have no local replay guarantee.
+### Confirm writes
 
-Failures after a keyed write is dispatched include `details.idempotency_key` as recovery information. For `remediation.retry` of `same_request`, back off and resend the identical request with the same key. For `after_refresh`, follow the API’s `next_steps`. If the response gives no next steps, read the current state, rebuild the request, and use a new key. For `none`, follow the supplied instructions. Human output includes the API’s `next_steps`. Local validation, confirmation, and scope failures do not add key or retry advice. `Retry-After` is also reported as `retry_after_ms` on JSON errors. `--confirm` is accepted on every mutation, so scripts can pass it defensively. The terminal uses the shared operation index classification. In live or unverified environments, sensitive or irreversible operations require confirmation; in sandbox, irreversible operations require it except payment collection (pay, confirm, capture, collect): an interactive terminal asks "Continue? [y/N]"; scripts need `--confirm`. Ordinary writes and reversible overwrites do not require confirmation. Known raw `api` calls use the same operation classification. For routes absent from the snapshot, raw DELETE requires confirmation in every environment; other unknown writes require it in live or unverified environments. Before merchant-route mutations, `FLINT_ACCESS_TOKEN` is introspected for environment and guard checks. If introspection cannot verify the environment, sensitive operations require `--confirm` with `UNVERIFIED_ENVIRONMENT_CONFIRMATION_REQUIRED`; network failures stop the command.
+`--confirm` is accepted on every mutation, so scripts can pass it defensively. The terminal uses the shared operation index classification. In live or unverified environments, sensitive or irreversible operations require confirmation; in sandbox, irreversible operations require it except payment collection (pay, confirm, capture, collect): an interactive terminal asks "Continue? [y/N]"; scripts need `--confirm`. Ordinary writes and reversible overwrites do not require confirmation. Known raw `api` calls use the same operation classification. For routes absent from the snapshot, raw DELETE requires confirmation in every environment; other unknown writes require it in live or unverified environments. Before merchant-route mutations, `FLINT_ACCESS_TOKEN` is introspected for environment and guard checks. If introspection cannot verify the environment, sensitive operations require `--confirm` with `UNVERIFIED_ENVIRONMENT_CONFIRMATION_REQUIRED`; network failures stop the command.
 
 
 Time filters accept RFC 3339 instants, dates (`YYYY-MM-DD`), `today`, `yesterday`, `this_week`, and rolling durations such as `2h`, `7d`, or `2w`. Dates and calendar words start at midnight in the merchant's timezone; weeks start on Monday. The CLI caches `timezone` from `GET /v1/merchant` for one hour. Without `merchants.profile.read`, or during an offline dry run without a cached value, it uses UTC and prints a note. Resolved values appear on stderr and in MCP notes. Body time flags take RFC 3339, merchant-timezone dates, `now`, and signed relative times such as `+14d` or `-2h`; times inside `--input` bodies are sent as written, so use RFC 3339 there. Enum arguments show their allowed values in help and the command catalog. An unknown value fails locally with an upgrade hint; `listen --event-type` passes newer names to the server. Array filter help shows repeat or comma syntax from the API contract. `--help` and `-h` before `--` show help even when other arguments are incomplete or invalid.
@@ -558,7 +611,7 @@ MCP accepts neither `--reveal` nor `--secrets-file`. It masks credentials in rea
 
 `select` paths start inside each resource and are checked before sending. Array paths such as `line_items.name` and `line_items.quantity` select those fields from every item. Missing fields are omitted with a warning, including guidance to pass `arguments.expand` for unexpanded relationships. Explicit null values are preserved. Selected writes retain the resource's ID and status.
 
-Failed calls return one JSON text block with `error` and `cli`. API errors retain their detail arrays and `error_source` with credentials masked. Local failures use `error_source: "caller"`; invalid inputs use `INVALID_REQUEST` with public field paths in `details[].param`. The `cli` block identifies the origin, operation, exit code, environment, and who must act next. Follow agent actions directly; tell the user about actions marked `user`. Unknown write outcomes include the sent idempotency key and a recovery read when available.
+Failed calls return one JSON text block with `error` and `cli`. API errors retain their detail arrays and `error_source` with credentials masked. Local failures use `error_source: "caller"`; invalid inputs use `INVALID_REQUEST` with public field paths in `details[].param`. The `cli` block identifies the origin, operation, exit code, environment, and who must act next. Follow agent actions directly; tell the user about actions marked `user`. Use `cli.outcome` and `cli.unanswered` for the whole call, even if the last API error says something different. For an uncertain keyed write, check `cli.idempotency_key`, `cli.retry_command`, and the recovery reads in `cli.next_actions`.
 
 `flint_describe` supports `kind: "result"`, nested `path`, `depth` from 1 to 3, and request `variant`. Pass `event` instead of `operation` to inspect a webhook payload. `flint_help` lists resource groups or explains `safety`, `errors`, `events`, and `test-cards`.
 

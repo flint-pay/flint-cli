@@ -154,7 +154,7 @@ func TestListNDJSONFailures(t *testing.T) {
 			if err := json.Unmarshal(stderr.Bytes(), &failure); err != nil {
 				t.Fatal(err, stderr)
 			}
-			if code, _ := lookupPath(failure, "error.code"); code != tc.code {
+			if code, _ := lookupPath(failure, "error.code"); code != tc.code || lookupPathValue(failure, "error.outcome") != "not_applied" || lookupPathValue(failure, "error.unanswered") != false {
 				t.Fatal(failure)
 			}
 			if tc.name == "later API error" {

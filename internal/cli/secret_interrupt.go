@@ -3,12 +3,13 @@ package cli
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"strings"
 )
 
 // Only the current attempt can finish after cancellation. Keep the original
 // request context canceled so retries and subsequent operations cannot start.
-func (a *App) interruptSecretWrite(ctx, attempt context.Context, cancel context.CancelFunc, opts Options, method, path, key string, body []byte) context.CancelFunc {
+func (a *App) interruptSecretWrite(ctx, attempt context.Context, cancel context.CancelFunc, policy terminalPolicy, server, method, path, key string, body []byte) context.CancelFunc {
 	done := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
 		defer close(done)
@@ -25,10 +26,11 @@ func (a *App) interruptSecretWrite(ctx, attempt context.Context, cancel context.
 		}
 		if key != "" && !unknownRawOperation(responseContract(ctx)) {
 			fmt.Fprintln(a.Stderr, "If the response is lost, use the same credential and request to recover it.")
-			if len(body) > 0 && strings.TrimSpace(string(body)) != "{}" {
+			command := policy.recoveryCommand(server, method, path, key, body)
+			if strings.HasSuffix(command, "--input -") {
 				fmt.Fprintln(a.Stderr, "Pass the original JSON request body on stdin.")
 			}
-			fmt.Fprintln(a.Stderr, secretRecoveryCommand(opts, method, path, key, body))
+			fmt.Fprintln(a.Stderr, command)
 		} else {
 			fmt.Fprintln(a.Stderr, "Check the request logs before retrying. This route has no known replay guarantee.")
 		}
@@ -47,10 +49,30 @@ func (a *App) interruptSecretWrite(ctx, attempt context.Context, cancel context.
 	}
 }
 
-// Replay the resolved route and key. Do not print the body, which can itself
-// contain credentials. Raw API requests accept the original JSON on stdin.
-func secretRecoveryCommand(opts Options, method, path, key string, body []byte) string {
-	args := []string{"flint", "api", method, displayPath(path), "--idempotency-key", key, "--confirm"}
+// Replay the resolved request, including expanded flags and relative times.
+// Never embed credentials, unknown inputs or unbounded bodies in diagnostics.
+func (policy terminalPolicy) recoveryCommand(server, method, path, key string, body []byte) string {
+	var opts Options
+	if policy.opts != nil {
+		opts = *policy.opts
+	}
+	prefix := ""
+	if server != "" && server != defaultAPIBaseURL {
+		prefix = "FLINT_BASE_URL=" + quoteRemediationArgument(terminalSafe(redactText(server))) + " "
+	}
+	if policy.sessionToken {
+		// Never substitute the merchant credential that started a workflow
+		// for the checkout or onboarding token scoped to this step.
+		opts = Options{Live: true}
+		prefix += `FLINT_ACCESS_TOKEN="${FLINT_ORIGINAL_TOKEN:?Set the original session token}" `
+	}
+	args := []string{"flint", "api", method, path}
+	if strings.HasPrefix(key, "-") {
+		args = append(args, "--idempotency-key="+key)
+	} else {
+		args = append(args, "--idempotency-key", key)
+	}
+	args = append(args, "--confirm")
 	if opts.Live {
 		args = append(args, "--live")
 	}
@@ -63,14 +85,29 @@ func secretRecoveryCommand(opts Options, method, path, key string, body []byte) 
 		}
 	}
 	if len(body) > 0 {
-		if strings.TrimSpace(string(body)) == "{}" {
-			args = append(args, "--input", "{}")
-		} else {
-			args = append(args, "--input", "-")
+		input := "-"
+		var value any
+		if op, known := matchPublicOperation(method, path); known && len(body) <= 8192 && decodeJSONNumbers(body, &value) == nil {
+			_, sensitive := displayRequestBody(value, op.OperationID)
+			masked, secrets := maskRequest(op.OperationID, value)
+			if !sensitive && terminalSafe(redactText(string(body))) == string(body) && len(secrets.fields) == 0 && reflect.DeepEqual(masked, value) && !strings.HasPrefix(path, "/v1/onboarding/") {
+				input = string(body)
+			}
 		}
+		args = append(args, "--input", input)
 	}
 	for i, arg := range args {
 		args[i] = quoteRemediationArgument(terminalSafe(redactText(arg)))
 	}
-	return strings.Join(args, " ")
+	if terminalSafe(displayPath(path)) != path {
+		args[3] = `"${FLINT_REQUEST_PATH:?Set the original path and query}"`
+	}
+	if terminalSafe(redactText(key)) != key {
+		if strings.HasPrefix(key, "-") {
+			args[4] = `--idempotency-key="${FLINT_ORIGINAL_KEY:?Set the original idempotency key}"`
+		} else {
+			args[5] = `"${FLINT_ORIGINAL_KEY:?Set the original idempotency key}"`
+		}
+	}
+	return prefix + strings.Join(args, " ")
 }

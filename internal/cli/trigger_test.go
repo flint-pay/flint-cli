@@ -374,7 +374,7 @@ func TestTriggerResumeReplaysKeysAndWaitBound(t *testing.T) {
 			app, out, stderr := testApp(t, server.URL)
 			event := "order.paid"
 			args := []string{"trigger", event, "--idempotency-key", "resume-test", "--output", "json"}
-			expected := 1
+			expected := ExitUnknown
 			if wait {
 				args[1] = "dispute.won"
 				args = append(args, "--for", "1ms")
@@ -391,6 +391,12 @@ func TestTriggerResumeReplaysKeysAndWaitBound(t *testing.T) {
 					t.Error("missing webhook hint")
 				}
 				return
+			}
+			var failure map[string]any
+			if json.Unmarshal(out.Bytes(), &failure) != nil || lookupPathValue(failure, "error.outcome") != "unknown" ||
+				lookupPathValue(failure, "error.unanswered") != true || lookupPathValue(failure, "error.details.idempotency_key") != keys[1] ||
+				!strings.Contains(fmt.Sprint(lookupPathValue(failure, "error.details.retry_command")), keys[1]) {
+				t.Fatalf("missing step recovery: %s", out)
 			}
 			fail = false
 			stderr.Reset()
@@ -451,7 +457,7 @@ func TestTriggerAsyncResumeStable(t *testing.T) {
 			defer server.Close()
 			app, out, stderr := testApp(t, server.URL)
 			event := "dispute.won"
-			expected := ExitAPI
+			expected := ExitUnknown
 			if name == "subscription" {
 				event = "test_clock.ready"
 				expected = ExitWait
@@ -488,7 +494,7 @@ func TestTriggerHumanRecoveryAndSlowWait(t *testing.T) {
 		}))
 		defer server.Close()
 		app, out, stderr := testApp(t, server.URL)
-		if code := app.Run([]string{"trigger", "order.paid", "--output", "human"}); code != ExitAPI {
+		if code := app.Run([]string{"trigger", "order.paid", "--output", "human"}); code != ExitUnknown {
 			t.Fatalf("code %d", code)
 		}
 		if !strings.Contains(out.String()+stderr.String(), "flint trigger order.paid --idempotency-key flint-trigger-") {
@@ -530,7 +536,9 @@ func TestTriggerErrorDetailsAndHumanDiscovery(t *testing.T) {
 					return
 				}
 				w.WriteHeader(400)
-				json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"type": "invalid_request_error", "code": "INVALID_REQUEST", "message": "fixture error", "details": facts, "remediation": map[string]any{"retry": "none"}}})
+				apiError := fixtureRefusal("INVALID_REQUEST", "not_applied", "none")
+				apiError["details"] = facts
+				json.NewEncoder(w).Encode(map[string]any{"error": apiError})
 			}))
 			defer server.Close()
 			app, out, _ := testApp(t, server.URL)
@@ -606,11 +614,11 @@ func TestTriggerCheckoutCannotResume(t *testing.T) {
 			}))
 			defer server.Close()
 			app, out, stderr := testApp(t, server.URL)
-			if code := app.Run([]string{"trigger", "checkout_session.paid", "--output", output}); code == ExitOK {
+			if code := app.Run([]string{"trigger", "checkout_session.paid", "--output", output}); code != ExitUnknown {
 				t.Fatal("ambiguous payment unexpectedly succeeded")
 			}
 			text := out.String() + stderr.String()
-			if writes != 3 || strings.Contains(text, "Resume:") || strings.Contains(text, `"resume":`) || !strings.Contains(text, "start a new run") {
+			if writes != 3 || strings.Contains(text, "Resume:") || strings.Contains(text, `"resume":`) || strings.Contains(text, "start a new run") || !strings.Contains(text, "flint api POST /v1/orders/") {
 				t.Fatalf("unsafe recovery (writes=%d): %s", writes, text)
 			}
 			before := requests
@@ -662,7 +670,7 @@ func TestTriggerRecoverySelection(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				if code := app.Run([]string{"trigger", "customer.created", "--idempotency-key", "selection-run", "--for", "3m", "--output", output}); code != ExitAPI {
+				if code := app.Run([]string{"trigger", "customer.created", "--idempotency-key", "selection-run", "--for", "3m", "--output", output}); code != ExitUnknown {
 					t.Fatalf("code %d: %s %s", code, out, stderr)
 				}
 				resume := ""

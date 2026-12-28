@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"os"
 
@@ -58,6 +59,8 @@ func (a *App) readPassword(file *os.File) ([]byte, error) {
 		return nil, err
 	}
 	defer term.Restore(int(file.Fd()), state)
+	// The prompt is the signal that it is safe to type.
+	fmt.Fprint(a.Stderr, "Flint API key: ")
 	input := &contextInputReader{ctx: a.commandContext(), reader: file, interrupt: true}
 	terminal := term.NewTerminal(struct {
 		io.Reader

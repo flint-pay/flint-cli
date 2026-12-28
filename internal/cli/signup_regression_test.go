@@ -169,6 +169,7 @@ func TestSignupTransportFailureReplaysBeforeCorrectCode(t *testing.T) {
 							t.Fatalf("request was not replayed: key=%q code=%q", key, code)
 						}
 						replayed++
+						w.Header().Set("Idempotency-Replayed", "true")
 					}
 					if code != "123456" {
 						signupFlowReject(w, "INVALID_VERIFICATION", "Incorrect verification code.")
@@ -196,7 +197,7 @@ func TestSignupTransportFailureReplaysBeforeCorrectCode(t *testing.T) {
 			}
 			out.Reset()
 			failTransport = true
-			if exit := app.Run([]string{"signup", "--verification-code", failureCode, "--timeout", "10ms", "--no-input", "--output", "json"}); exit != ExitNetwork {
+			if exit := app.Run([]string{"signup", "--verification-code", failureCode, "--timeout", "10ms", "--no-input", "--output", "json"}); exit != ExitUnknown {
 				t.Fatalf("timeout exit=%d out=%s stderr=%s", exit, out, stderr)
 			}
 			pending := signupTestLoadPending(t, app)
@@ -320,11 +321,18 @@ func TestSignupCanceledVerificationKeepsReplay(t *testing.T) {
 	})
 	opts := defaultOptions()
 	opts.Timeout = time.Second
-	if _, e, _ := app.verifySignupAttempt("default", pending, "123456", opts); e == nil || e.ExitCode != ExitNetwork {
+	if _, e, _ := app.verifySignupAttempt("default", pending, "123456", opts); e == nil || e.ExitCode != ExitUnknown {
 		t.Fatalf("cancellation error=%v", e)
 	}
 	current := signupTestLoadPending(t, app)
 	if current.Attempts != 0 || current.VerificationKey == "" || current.VerificationCode != "123456" {
 		t.Fatalf("cancellation lost replay: %#v", current)
+	}
+	app.Context = t.Context()
+	app.HTTPClient.Transport = listenRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return outcomeResponse(400, "", refusal("INVALID_VERIFICATION", "not_applied", "none")), nil
+	})
+	if _, e, _ := app.verifySignupAttempt("default", current, "654321", opts); e == nil || e.ExitCode != 7 || !e.unanswered || e.idempotencyKey != pending.VerificationKey {
+		t.Fatalf("fresh refusal settled an earlier verification: %+v", e)
 	}
 }

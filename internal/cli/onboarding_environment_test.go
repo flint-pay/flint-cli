@@ -220,7 +220,7 @@ func TestSandboxAPIKeysCreateRoutes(t *testing.T) {
 				w.WriteHeader(http.StatusNotFound)
 				fmt.Fprint(w, `{"error":{"type":"invalid_request_error","code":"SANDBOX_NOT_FOUND","message":"Sandbox not found."}}`)
 			},
-			exit: ExitAPI,
+			exit: ExitUnknown,
 			code: "SANDBOX_NOT_FOUND",
 			want: []string{"POST " + path + " idem_sandbox_key"},
 		},
@@ -231,7 +231,7 @@ func TestSandboxAPIKeysCreateRoutes(t *testing.T) {
 				w.WriteHeader(http.StatusNotFound)
 				fmt.Fprint(w, `{"error":{"type":"request_error","code":"ROUTE_NOT_FOUND","message":"No public API route matches this request."}}`)
 			},
-			exit: ExitAPI,
+			exit: ExitUnknown,
 			code: "ROUTE_NOT_FOUND",
 			want: []string{"POST " + path + " idem_sandbox_key"},
 		},

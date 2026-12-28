@@ -109,7 +109,7 @@ func TestUnknownRawTransportFailureIsNotReplayed(t *testing.T) {
 		return nil, io.ErrUnexpectedEOF
 	})}
 	exit := app.Run([]string{"api", "post", "/v1/future-resources", "--idempotency-key", "caller-saved-key", "--confirm", "--output", "json"})
-	if exit != ExitNetwork || calls != 1 || !strings.Contains(out.String(), `"idempotency_key":"caller-saved-key"`) || strings.Contains(out.String(), "is safe") {
+	if exit != ExitUnknown || calls != 1 || !strings.Contains(out.String(), `"idempotency_key":"caller-saved-key"`) || strings.Contains(out.String(), "is safe") {
 		t.Fatalf("exit=%d calls=%d out=%s", exit, calls, out)
 	}
 }

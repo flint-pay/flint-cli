@@ -105,6 +105,7 @@ func (a *App) oauthRequestWithBearer(ctx context.Context, baseURL, path string, 
 	if err != nil {
 		return nil, networkError("OAUTH_REQUEST_FAILED", "Could not prepare the OAuth request.", nil)
 	}
+	req.GetBody = nil // Only explicit attempts may resend a write.
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -133,16 +134,6 @@ func (a *App) oauthRequestWithBearer(ctx context.Context, baseURL, path string, 
 			requestErr.HTTPStatus = resp.StatusCode
 		}
 	}()
-	if path == oauthRevokePath {
-		if resp.StatusCode == http.StatusOK {
-			return nil, nil
-		}
-		// RFC 7009 confirms completed revocation with HTTP 200. A 202 is
-		// only acceptance, and must not cause local credentials to be deleted.
-		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			return nil, networkError("OAUTH_REVOCATION_UNCONFIRMED", "The OAuth server did not confirm completed revocation. Retry logout.", nil)
-		}
-	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, (64<<10)+1))
 	if err != nil || len(raw) > 64<<10 {
 		return nil, networkError("OAUTH_RESPONSE_INVALID", "The OAuth server returned an unreadable response.", nil)
@@ -189,8 +180,19 @@ func (a *App) decodeOAuthTokens(raw []byte, baseURL string) (oauthCredential, *C
 }
 
 func (a *App) revokeOAuth(ctx context.Context, c oauthCredential) *CLIError {
-	_, e := a.oauthRequest(ctx, c.BaseURL, oauthRevokePath, url.Values{"client_id": {oauthClientID}, "token": {c.RefreshToken}, "token_type_hint": {"refresh_token"}})
-	return e
+	// Revocation is the requested write on logout. Track it separately
+	// from the credential exchanges needed to prepare other commands.
+	ctx = context.WithValue(ctx, responseContractKey{}, &Command{OperationID: "revokeOAuthToken"})
+	form := url.Values{"client_id": {oauthClientID}, "token": {c.RefreshToken}, "token_type_hint": {"refresh_token"}}
+	resp, e := a.doRequestWithin(ctx, 30*time.Second, c.BaseURL, "", http.MethodPost, oauthRevokePath, []byte(form.Encode()), "", false)
+	if e != nil {
+		return e
+	}
+	// RFC 7009 confirms completed revocation with HTTP 200.
+	if resp.Status != http.StatusOK {
+		return &CLIError{ExitCode: ExitUnknown, Type: errorTypeAuthentication, Code: "OAUTH_REVOCATION_UNCONFIRMED", Message: "The OAuth server did not confirm completed revocation.", requestSent: true, unanswered: true}
+	}
+	return nil
 }
 
 // Even a malformed success response can contain an issued refresh token.

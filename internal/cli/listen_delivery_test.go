@@ -230,7 +230,7 @@ func TestListenCanceledSigningKeepsCursorBeforeBufferedFrames(t *testing.T) {
 	first := listenEventFrame("whev_first", "customer.created", `{}`)
 	withheld := "id: whev_second\nevent: withheld\ndata: {\"webhook_event_id\":\"whev_second\",\"event_type\":\"customer.created\"}\n\n"
 	e := app.consumeListenStream(ctx, strings.NewReader(first+withheld), Options{Output: "ndjson", Timeout: time.Second}, "http://localhost/hook", source, &state)
-	if e != nil || state.cursor != "whev_before" || state.processed != 0 {
+	if e == nil || e.ExitCode != ExitUnknown || !e.unanswered || state.cursor != "whev_before" || state.processed != 0 {
 		t.Fatalf("canceled signing advanced the checkpoint to %s (%d processed): %v", state.cursor, state.processed, e)
 	}
 }
@@ -287,7 +287,7 @@ func TestListenDailyQuotaStopsBeforeAdvancingCursor(t *testing.T) {
 	defer server.Close()
 	app, out, _ := testApp(t, server.URL)
 	app.ForwardHTTPClient = &http.Client{Transport: listenRoundTripFunc(func(*http.Request) (*http.Response, error) { t.Error("forwarded without frame"); return nil, nil })}
-	if exit := app.Run([]string{"listen", "--forward-to", "http://localhost/hook", "--webhook-endpoint-id", "whep_fixture", "--max-events", "2", "--output", "ndjson"}); exit != ExitAPI {
+	if exit := app.Run([]string{"listen", "--forward-to", "http://localhost/hook", "--webhook-endpoint-id", "whep_fixture", "--max-events", "2", "--output", "ndjson"}); exit != ExitUnknown || !strings.Contains(out.String(), `"unanswered":true`) {
 		t.Fatalf("exit=%d", exit)
 	}
 	checkpoint := findListenRecord(t, out.String(), "checkpoint")

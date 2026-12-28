@@ -134,7 +134,7 @@ func (a *App) localTrigger(cmd *Command, opts Options) int {
 		if opts.Output == "human" {
 			if recipe.Resumable {
 				fmt.Fprintln(a.Stderr, "Resume: "+triggerResumeCommand(entry.Event, prefix, opts))
-			} else {
+			} else if e.ExitCode != ExitUnknown {
 				fmt.Fprintln(a.Stderr, "This recipe can't resume; start a new run.")
 			}
 		}
@@ -285,7 +285,7 @@ func (a *App) runTrigger(ctx context.Context, recipe triggerRecipe, entry trigge
 		trigger := map[string]any{"event_type": entry.Event, "completed_steps": records, "failed_step": step, "resumable": recipe.Resumable}
 		if recipe.Resumable {
 			trigger["resume"] = triggerResumeCommand(entry.Event, prefix, opts)
-		} else {
+		} else if e.ExitCode != ExitUnknown {
 			trigger["recovery"] = "This recipe can't resume; start a new run."
 		}
 		addDetails := func(original any) map[string]any {
@@ -403,13 +403,14 @@ func (a *App) runTrigger(ctx context.Context, recipe triggerRecipe, entry trigge
 				return fail(waitError(), step.Name)
 			}
 			requestCtx := context.WithValue(waitCtx, responseContractKey{}, operation)
+			requestCtx = context.WithValue(requestCtx, terminalPolicyKey{}, terminalPolicy{opts: &opts, sessionToken: step.Credential != ""})
 			requestTimeout := opts.Timeout
 			if len(conditions) > 0 {
 				requestTimeout = min(requestTimeout, max(time.Millisecond, deadline.Sub(a.Now())))
 			}
 			response, e = a.doRequestWithin(requestCtx, requestTimeout, baseURL, stepCredential, operation.Method, path, body, stepKey, opts.Debug)
 			if e != nil {
-				if len(conditions) > 0 && ctx.Err() == nil && (waitCtx.Err() != nil || !a.Now().Before(deadline)) {
+				if e.ExitCode != ExitUnknown && len(conditions) > 0 && ctx.Err() == nil && (waitCtx.Err() != nil || !a.Now().Before(deadline)) {
 					return fail(waitError(), step.Name)
 				}
 				return fail(e, step.Name)

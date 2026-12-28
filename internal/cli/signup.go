@@ -175,7 +175,7 @@ func (a *App) runSignup(opts Options) int {
 		return a.fail(networkError("IDEMPOTENCY_KEY_GENERATION_FAILED", "Could not generate an idempotency key.", err), opts)
 	}
 	created, e := a.doSignupRequest(baseURL, sessionToken, http.MethodPost, "/v1/sandboxes/"+url.PathEscape(sandboxID)+"/api-keys", keyBody, issueKey, opts)
-	if e != nil && e.HTTPStatus == http.StatusNotFound {
+	if e != nil && e.ExitCode != ExitUnknown && e.HTTPStatus == http.StatusNotFound {
 		keyBody, _ = json.Marshal(map[string]any{"name": "Flint CLI", "sandbox_id": sandboxID, "access": "full"})
 		created, e = a.doSignupRequest(baseURL, sessionToken, http.MethodPost, "/v1/api-keys", keyBody, issueKey, opts)
 	}
@@ -663,6 +663,10 @@ func (a *App) signupFileRetry(profile, baseURL string) map[string]any {
 }
 
 func (a *App) doSignupRequest(baseURL, token, method, path string, body []byte, idempotencyKey string, opts Options) (*apiResponse, *CLIError) {
+	return a.signupRequestAfter(writeOutcome{}, baseURL, token, method, path, body, idempotencyKey, opts)
+}
+
+func (a *App) signupRequestAfter(prior writeOutcome, baseURL, token, method, path string, body []byte, idempotencyKey string, opts Options) (*apiResponse, *CLIError) {
 	// The verification-code prompt can legitimately take minutes. Give each
 	// network operation its own retry budget so time spent by the human does not
 	// consume the next request's transport timeout.
@@ -672,6 +676,10 @@ func (a *App) doSignupRequest(baseURL, token, method, path string, body []byte, 
 	}
 	ctx, cancel := context.WithTimeout(parent, opts.Timeout)
 	defer cancel()
+	ctx = context.WithValue(ctx, terminalPolicyKey{}, terminalPolicy{opts: &opts, sessionToken: token != ""})
+	if prior.unknown {
+		ctx = context.WithValue(ctx, priorWriteKey{}, prior)
+	}
 	response, e := a.doRequest(ctx, baseURL, token, method, path, body, idempotencyKey, opts.Debug)
 	if e != nil {
 		return nil, signupAccountError(e)

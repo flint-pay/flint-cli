@@ -310,7 +310,7 @@ func TestRetryAdviceCanonicalWireKeys(t *testing.T) {
 	exit, env = runJSON(t, app, out, "customers", "create", "--email", "fixture@example.com", "--idempotency-key", " \tsaved-action \t")
 	mu.Lock()
 	defer mu.Unlock()
-	if exit != ExitNetwork || writes != 3 || commits != 1 || firstKey != "saved-action" || lookupPathValue(env, "error.details.idempotency_key") != firstKey {
+	if exit != ExitUnknown || writes != 3 || commits != 1 || firstKey != "saved-action" || lookupPathValue(env, "error.details.idempotency_key") != firstKey {
 		t.Fatalf("writes=%d commits=%d key=%q exit=%d out=%s", writes, commits, firstKey, exit, out)
 	}
 }

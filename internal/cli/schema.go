@@ -513,7 +513,7 @@ func errorCatalogTypes() []string {
 
 func errorCatalog() map[string]any {
 	return map[string]any{
-		"exit_codes": []map[string]any{{"code": 0, "meaning": "success"}, {"code": 1, "meaning": "api_error"}, {"code": 2, "meaning": "usage_error"}, {"code": 3, "meaning": "auth_or_config_error"}, {"code": 4, "meaning": "confirmation_required"}, {"code": 5, "meaning": "network_or_timeout_error"}, {"code": 6, "meaning": "wait_condition_unmet"}, {"code": 70, "meaning": "internal_error"}},
+		"exit_codes": []map[string]any{{"code": 0, "meaning": "success"}, {"code": 1, "meaning": "api_error"}, {"code": 2, "meaning": "usage_error"}, {"code": 3, "meaning": "auth_or_config_error"}, {"code": 4, "meaning": "confirmation_required"}, {"code": 5, "meaning": "network_or_timeout_error"}, {"code": 6, "meaning": "wait_condition_unmet"}, {"code": 7, "meaning": "outcome_unknown"}, {"code": 70, "meaning": "internal_error"}},
 		"types":      errorCatalogTypes(),
 		"listen_codes": []map[string]any{
 			{"code": "TEST_MODE_REQUIRED", "exit_code": ExitUsage},

@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -91,95 +90,88 @@ func TestUnconfirmedOrderPayAfterLostResponseShowsAPIRecovery(t *testing.T) {
 			return outcomeResponse(409, "req_unconfirmed", `{"error":{"type":"conflict_error","code":"IDEMPOTENCY_OUTCOME_UNCONFIRMED","message":"The payment outcome is unclear.","remediation":{"retry":"after_refresh","next_steps":"Keep the original Idempotency-Key."}}}`), nil
 		})}
 		_, e := app.doRequestWithin(t.Context(), defaultOptions().Timeout, "http://127.0.0.1:1", "", "POST", "/v1/orders/ord_fixture/pay", []byte(`{}`), "original-pay", false)
-		if e == nil || e.Code != idempotencyOutcomeUnconfirmed || attempts != 2 {
+		if e == nil || e.Code != "IDEMPOTENCY_OUTCOME_UNCONFIRMED" || attempts != 2 {
 			t.Fatalf("attempts=%d error=%+v", attempts, e)
 		}
 		env := terminalErrorEnvelope(t, e)
-		if lookupPathValue(env, "error.remediation.next_steps") != "Keep the original Idempotency-Key." ||
+		if lookupPathValue(env, "error.details.last_error.remediation.next_steps") != "Keep the original Idempotency-Key." ||
 			lookupPathValue(env, "error.details.idempotency_key") != "original-pay" {
 			t.Fatal(env)
 		}
 	})
 }
 
-func TestRequestOutcomeKeyedAPIResponses(t *testing.T) {
+func refusal(code, outcome, retry string) string {
+	raw, _ := json.Marshal(map[string]any{"error": fixtureRefusal(code, outcome, retry)})
+	return string(raw)
+}
+
+func fixtureRefusal(code, outcome, retry string) map[string]any {
+	result := map[string]any{
+		"type": "api_error", "code": code, "message": "Fixture refusal.", "error_source": "flint",
+		"doc_url": "https://developers.withflintpay.com/docs/errors", "request_id": "req_01KWM6WAHG3N9Q8T2V5XRZ7C4A",
+		"remediation": map[string]any{"retry": retry},
+	}
+	if outcome != "" {
+		result["outcome"] = outcome
+	}
+	return result
+}
+
+func TestRequestOutcomeRequiresFlintAnswer(t *testing.T) {
 	for _, tc := range []struct {
-		name, path, recovery, code, retry, extra string
-		status, attempts                         int
-		unknown                                  bool
+		name       string
+		status     int
+		body       string
+		exit       int
+		unanswered bool
 	}{
-		{"server_error", "/v1/payment-intents/pi_fixture/confirm", "/v1/payment-intents/pi_fixture", "INTERNAL_ERROR", "same_request", "", 500, 3, true},
-		{"server_stop", "/v1/payment-intents/pi_fixture/capture", "/v1/payment-intents/pi_fixture", "SERVICE_UNAVAILABLE", "after_refresh", "", 503, 1, true},
-		{"server_unretryable", "/v1/refunds", "/v1/refunds?idempotency_key=saved-action", "HTTP_501", "none", "", 501, 1, true},
-		{"recovery_required", "/v1/refunds", "/v1/refunds?idempotency_key=saved-action", "IDEMPOTENCY_RECOVERY_REQUIRED", "none", "", 409, 1, true},
-		{"in_progress", "/v1/orders/ord_fixture/pay", "/v1/orders/ord_fixture/payment-attempts?idempotency_key=saved-action", "IDEMPOTENCY_KEY_IN_PROGRESS", "same_request", "", 409, 3, true},
-		{"unknown_reason", "/v1/payment-intents/pi_fixture/capture", "/v1/payment-intents/pi_fixture", "SERVICE_UNAVAILABLE", "none", `,"reason":"outcome_unknown"`, 409, 1, true},
-		{"unknown_detail", "/v1/orders/ord_fixture/pay", "/v1/orders/ord_fixture/payment-attempts?idempotency_key=saved-action", "SERVICE_UNAVAILABLE", "none", `,"details":[{"reason":"outcome_unknown"}]`, 409, 1, true},
-		{"unknown_legacy_detail", "/v1/refunds", "/v1/refunds?idempotency_key=saved-action", "SERVICE_UNAVAILABLE", "none", `,"details":{"reason":"outcome_unknown"}`, 409, 1, true},
-		{"definite_conflict", "/v1/payment-intents/pi_fixture/confirm", "", "VERSION_CONFLICT", "after_refresh", "", 409, 1, false},
-		{"definite_key_reuse", "/v1/refunds", "", "IDEMPOTENCY_KEY_REUSED", "none", "", 409, 1, false},
+		{"confirmed server error", 503, refusal("IDEMPOTENCY_RECOVERY_REQUIRED", "not_applied", "none"), ExitAPI, false},
+		{"confirmed sign-in", 401, refusal("INVALID_CREDENTIAL", "not_applied", "none"), ExitAuth, false},
+		{"confirmed missing", 404, refusal("RESOURCE_NOT_FOUND", "not_applied", "none"), ExitAPI, false},
+		{"ambiguous sign-in", 401, refusal("INVALID_CREDENTIAL", "unknown", "none"), ExitUnknown, false},
+		{"missing", 404, refusal("RESOURCE_NOT_FOUND", "", "none"), ExitUnknown, false},
+		{"future", 400, refusal("INVALID_REQUEST", "future", "none"), ExitUnknown, false},
+		{"proxy", 400, `{"error":{"code":"INVALID_REQUEST","outcome":"not_applied"}}`, ExitUnknown, true},
+		{"wrong request id", 403, strings.ReplaceAll(refusal("FORBIDDEN", "not_applied", "none"), "req_01KWM6WAHG3N9Q8T2V5XRZ7C4A", "proxy"), ExitUnknown, true},
+		{"redirect", 307, refusal("INVALID_REQUEST", "not_applied", "none"), ExitUnknown, true},
+		{"truncated", 400, refusal("INVALID_REQUEST", "not_applied", "none") + "{", ExitUnknown, true},
+		{"empty success", 200, "", ExitUnknown, true},
+		{"missing JSON", 204, "", ExitUnknown, true},
+		{"unreadable success", 201, "{", ExitUnknown, true},
 	} {
-		for _, mk := range []struct{ method, key string }{{"POST", "saved-action"}, {"POST", ""}, {"GET", ""}} {
-			t.Run(tc.name+"/"+mk.method+"/"+mk.key, func(t *testing.T) {
-				app, _, stderr := testApp(t, "http://127.0.0.1:1")
-				synctest.Test(t, func(t *testing.T) {
-					attempts := 0
-					apiError := fmt.Sprintf(`{"type":"api_error","code":%q,"message":"fixture","remediation":{"retry":%q,"next_steps":"Server recovery step."}%s}`, tc.code, tc.retry, tc.extra)
-					app.HTTPClient = &http.Client{Transport: listenRoundTripFunc(func(r *http.Request) (*http.Response, error) {
-						attempts++
-						if r.Header.Get("Idempotency-Key") != mk.key {
-							t.Fatal("key changed")
-						}
-						return outcomeResponse(tc.status, fmt.Sprintf("req_%d", attempts), `{"error":`+apiError+`}`), nil
-					})}
-					path := tc.path
-					if mk.method == "GET" {
-						path = "/v1/payment-intents/pi_fixture"
+		for _, key := range []string{"pay:fixture", ""} {
+			t.Run(tc.name+"/"+key, func(t *testing.T) {
+				app, _, stderr := testApp(t, "")
+				cmd, _ := app.Registry.ByName("orders.pay")
+				ctx := context.WithValue(t.Context(), responseContractKey{}, cmd)
+				app.HTTPClient = &http.Client{Transport: listenRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+					return outcomeResponse(tc.status, "", tc.body), nil
+				})}
+				_, e := app.doRequest(ctx, "https://api.example.com", "", "POST", "/v1/orders/ord_fixture/pay", []byte(`{"action":"pay"}`), key, false)
+				if e == nil || e.ExitCode != tc.exit {
+					t.Fatalf("want exit %d, got %+v", tc.exit, e)
+				}
+				env := terminalErrorEnvelope(t, e)
+				want := "not_applied"
+				if tc.exit == ExitUnknown {
+					want = "unknown"
+				}
+				if lookupPathValue(env, "error.outcome") != want || lookupPathValue(env, "error.unanswered") != tc.unanswered {
+					t.Fatal(env)
+				}
+				if tc.exit == ExitUnknown {
+					app.writeError(e, defaultOptions())
+					if !strings.Contains(stderr.String(), "outcome is unknown") || strings.Contains(stderr.String(), "no usable answer") != tc.unanswered || strings.Contains(stderr.String(), "Flint refused") == tc.unanswered {
+						t.Fatal(stderr)
 					}
-					_, e := app.doRequestWithin(t.Context(), defaultOptions().Timeout, "http://127.0.0.1:1", "", mk.method, path, []byte(`{}`), mk.key, false)
-					wantAttempts := tc.attempts
-					if mk.method == "POST" && mk.key == "" {
-						wantAttempts = 1
+					if key != "" && (lookupPathValue(env, "error.details.idempotency_key") != key || !strings.Contains(stderr.String(), "GET /v1/orders/ord_fixture/payment-attempts?idempotency_key=pay%3Afixture") || !strings.Contains(stderr.String(), "flint api POST /v1/orders/ord_fixture/pay")) {
+						t.Fatal(env, stderr)
 					}
-					if e == nil || e.HTTPStatus != tc.status || attempts != wantAttempts {
-						t.Fatalf("attempts=%d error=%+v", attempts, e)
-					}
-					env := terminalErrorEnvelope(t, e)
-					if mk.key == "" || !tc.unknown {
-						if e.Code != tc.code || lookupPathValue(env, "error.details.outcome") != nil || lookupPathValue(env, "error.remediation.retry") != tc.retry {
-							t.Fatal(env)
-						}
-						return
-					}
-					for path, want := range map[string]any{
-						"error.code": "CLIENT_TIMEOUT", "error.details.outcome": "unknown", "error.details.retry": "none", "error.remediation.retry": "none", "error.retryable": false,
-						"error.details.idempotency_key": mk.key, "error.details.attempt_count": float64(wantAttempts), "error.request_id": fmt.Sprintf("req_%d", wantAttempts),
-					} {
-						if got := lookupPathValue(env, path); got != want {
-							t.Errorf("%s=%v want %v", path, got, want)
-						}
-					}
-					lastRead := 0
-					if tc.path == "/v1/orders/ord_fixture/pay" {
-						lastRead = 1
-					}
-					if lookupPathValue(env, fmt.Sprintf("error.details.recovery_reads.%d.path", lastRead)) != tc.recovery || lookupPathValue(env, fmt.Sprintf("error.details.request_ids.%d", wantAttempts-1)) != fmt.Sprintf("req_%d", wantAttempts) {
+					if key == "" && (e.retryCommand != "" || lookupPathValue(env, "error.details.idempotency_key") != nil) {
 						t.Fatal(env)
 					}
-					var expected any
-					if err := json.Unmarshal([]byte(apiError), &expected); err != nil {
-						t.Fatal(err)
-					}
-					last, _ := json.Marshal(lookupPathValue(env, "error.details.last_error"))
-					want, _ := json.Marshal(expected)
-					if string(last) != string(want) {
-						t.Fatalf("API error changed: %s", last)
-					}
-					app.writeError(e, defaultOptions())
-					if !strings.Contains(stderr.String(), "GET "+tc.recovery) || !strings.Contains(stderr.String(), "A retry with the same idempotency key is safe and returns the original result.") {
-						t.Fatal(stderr.String())
-					}
-				})
+				}
 			})
 		}
 	}
@@ -241,7 +233,7 @@ func TestRequestOutcomeTimeoutBodyAndCancellation(t *testing.T) {
 					wantCode = "CLIENT_CANCELED"
 				}
 				if failure == "transport" {
-					wantAttempts = 3
+					wantCode, wantAttempts = "NETWORK_ERROR", 3
 				}
 				if e == nil || e.Code != wantCode || attempts != wantAttempts || errorRetryable(e) {
 					t.Fatalf("attempts=%d e=%+v", attempts, e)
@@ -259,7 +251,7 @@ func TestRequestOutcomeTimeoutBodyAndCancellation(t *testing.T) {
 					t.Fatal(e)
 				}
 				app.writeError(e, defaultOptions())
-				if !strings.Contains(stderr.String(), "Attempts (") || !strings.Contains(stderr.String(), "Its outcome is unknown") || !strings.Contains(stderr.String(), "GET /v1/payment-intents/pi_fixture") {
+				if !strings.Contains(stderr.String(), "Attempts (") || !strings.Contains(stderr.String(), "The outcome is unknown") || !strings.Contains(stderr.String(), "GET /v1/payment-intents/pi_fixture") {
 					t.Fatal(stderr.String())
 				}
 			})
@@ -289,7 +281,7 @@ func TestRequestOutcomeRetainsTimeoutBeforeInProgress(t *testing.T) {
 			return response, nil
 		})}
 		_, e := app.doRequestWithin(t.Context(), 90*time.Second, "http://127.0.0.1:1", "", "POST", "/v1/orders/ord_fixture/pay", []byte(`{}`), "saved-action", false)
-		if e == nil || e.Code != "CLIENT_TIMEOUT" || e.HTTPStatus != 409 || attempts != 2 || !errors.Is(e.Cause, context.DeadlineExceeded) {
+		if e == nil || e.Code != "IDEMPOTENCY_KEY_IN_PROGRESS" || e.HTTPStatus != 409 || attempts != 2 || !e.unanswered || e.ExitCode != ExitUnknown {
 			t.Fatalf("attempts=%d e=%+v", attempts, e)
 		}
 		envelope := terminalErrorEnvelope(t, e)
@@ -362,7 +354,7 @@ func TestRequestOutcomeRequestIDsAndRetryStops(t *testing.T) {
 				if retry == "same_request" {
 					want = 3
 				}
-				if e == nil || attempts != want || e.Code != "CLIENT_TIMEOUT" {
+				if e == nil || attempts != want || e.ExitCode != ExitUnknown || !e.unanswered {
 					t.Fatalf("attempts=%d e=%+v", attempts, e)
 				}
 				env := terminalErrorEnvelope(t, e)
@@ -406,13 +398,13 @@ func TestRequestOutcomeRetainsAmbiguityBeforeRefusedAttempt(t *testing.T) {
 							if firstFailure == "timeout" {
 								return nil, context.DeadlineExceeded
 							}
-							return outcomeResponse(500, "req_uncertain", `{"error":{"type":"api_error","code":"INTERNAL_ERROR","message":"uncertain","remediation":{"retry":"same_request"}}}`), nil
+							return outcomeResponse(500, "req_uncertain", refusal("INTERNAL_ERROR", "unknown", "same_request")), nil
 						}
-						response := outcomeResponse(status, "req_refused", `{"error":{"type":"api_error","code":"TEST","message":"refused","remediation":{"retry":"none"}}}`)
+						response := outcomeResponse(status, "req_refused", refusal("TEST", "not_applied", "none"))
 						return response, nil
 					})}
 					_, e := app.doRequestWithin(t.Context(), 80*time.Second, "http://127.0.0.1:1", "", "POST", "/v1/orders/ord_fixture/pay", []byte(`{}`), "saved-action", false)
-					if e == nil || e.Code != "CLIENT_TIMEOUT" || attempts != 2 || lookupPathValue(terminalErrorEnvelope(t, e), "error.details.last_error.remediation.retry") != "none" {
+					if e == nil || e.ExitCode != ExitUnknown || e.unanswered != (firstFailure == "timeout") || attempts != 2 || lookupPathValue(terminalErrorEnvelope(t, e), "error.details.last_error.remediation.retry") != "none" {
 						t.Fatalf("attempts=%d e=%+v", attempts, e)
 					}
 				})
@@ -478,10 +470,8 @@ func TestOrderPayLookupTimeout(t *testing.T) {
 			}
 		})}
 		exit, body := runJSON(t, app, out, "orders", "pay", "ord_fixture", "--payment-source-token", "pm_fixture", "--idempotency-key", "saved-action", "--timeout", "3s")
-		recovery, ok := lookupPathValue(body, "error.details.recovery_reads").([]any)
-		message, _ := lookupPathValue(body, "error.message").(string)
-		if reads != 1 || exit != ExitNetwork || lookupPathValue(body, "error.code") != "CLIENT_TIMEOUT" || !ok || len(recovery) != 0 ||
-			!strings.Contains(message, "Read the affected resources and request logs before retrying.") || strings.Contains(message, "/v1/orders") {
+		if reads != 1 || exit != ExitNetwork || lookupPathValue(body, "error.code") != "CLIENT_TIMEOUT" || lookupPathValue(body, "error.outcome") != "not_applied" ||
+			lookupPathValue(body, "error.unanswered") != false || strings.Contains(out.String(), "saved-action") {
 			t.Fatalf("reads=%d exit=%d response=%s", reads, exit, out)
 		}
 	})

@@ -144,9 +144,13 @@ func (a *App) prepareListenEndpoint(ctx context.Context, opts Options, source li
 			methods = append(methods, "jwt")
 		}
 		body, _ := json.Marshal(map[string]any{"expected_version": oldest.Version, "status": "active", "enabled_events": []string{"*"}, "signing_methods": methods})
-		resp, e := a.doRequestWithin(ctx, opts.Timeout, source.baseURL, source.key, http.MethodPatch, "/v1/webhook-endpoints/"+url.PathEscape(oldest.ID), body, "", false)
+		key, err := newIdempotencyKey()
+		if err != nil {
+			return *oldest, "", networkError("IDEMPOTENCY_KEY_FAILED", "Could not generate a listener endpoint idempotency key.", err)
+		}
+		resp, e := a.doRequestWithin(ctx, opts.Timeout, source.baseURL, source.key, http.MethodPatch, "/v1/webhook-endpoints/"+url.PathEscape(oldest.ID), body, key, false)
 		if e != nil {
-			if attempt == 0 && (e.Code == "VERSION_CONFLICT" || e.Code == "CONCURRENT_MODIFICATION") {
+			if e.ExitCode != ExitUnknown && attempt == 0 && (e.Code == "VERSION_CONFLICT" || e.Code == "CONCURRENT_MODIFICATION") {
 				source.endpointID = oldest.ID
 				refreshed, readErr := a.getListenEndpoint(ctx, opts, source, "")
 				if readErr != nil {
