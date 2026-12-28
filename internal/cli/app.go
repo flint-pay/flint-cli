@@ -8,8 +8,10 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"os/signal"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/flint-pay/flint-cli/internal/opindex"
@@ -206,22 +208,38 @@ func (a *App) Run(argv []string) int {
 	if _, ok := value.(outputHandled); ok {
 		return ExitOK
 	}
-	if !opts.DryRunClient() && effective.Mutation {
-		history := value
+	output := *a
+	applied := !opts.DryRunClient() && effective.Mutation
+	if applied && a.mcpGate == nil {
+		// The write finished despite an earlier interrupt. History and jq
+		// must still be able to use its successful response.
+		if ctx.Err() != nil {
+			output.Context = context.WithoutCancel(ctx)
+		}
+		// Let stdout return EPIPE so we can report success on stderr.
+		brokenPipe := make(chan os.Signal, 1)
+		signal.Notify(brokenPipe, syscall.SIGPIPE)
+		defer signal.Stop(brokenPipe)
+	}
+	history := value
+	if applied {
 		if opts.Reveal || a.mcpGate != nil {
 			history = maskedHistory(effective.OperationID, value)
 		}
-		if err := a.recordHistory(history, effective.CanonicalName, historyScopeFromResolved(resolved)); err != nil && !opts.Quiet {
+		if err := output.recordHistory(history, effective.CanonicalName, historyScopeFromResolved(resolved)); err != nil && !opts.Quiet {
 			fmt.Fprintln(a.Stderr, "warning: could not record resource history: "+err.Error())
 		}
 	}
 	if opts.secrets != nil && opts.secrets.writeErr != nil {
 		err := opts.secrets.writeErr
-		return a.fail(configError("SECRETS_FILE_WRITE_FAILED", "The request succeeded. Do not send it again. Flint could not save the requested secrets file. "+terminalSafe(err.Error()), err), opts)
+		e := configError("SECRETS_FILE_WRITE_FAILED", "Flint could not save the requested secrets file. "+terminalSafe(err.Error()), err)
+		return a.fail(appliedOutputError(e, effective, history, opts), opts)
 	}
-	if e := a.writeResult(value, cmd, opts); e != nil {
-		// Preserve recovery information if presentation fails after the write.
-		e.requestSent = effective.Mutation && !opts.DryRunClient()
+	if e := output.writeResult(value, cmd, opts); e != nil {
+		if applied && a.mcpGate == nil {
+			return a.fail(appliedOutputError(e, effective, history, opts), opts)
+		}
+		e.requestSent = applied
 		return a.fail(withIdempotencyRetryContext(e, opts.IdempotencyKey), opts)
 	}
 	return ExitOK

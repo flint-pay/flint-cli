@@ -15,7 +15,7 @@ Run `flint history` to find a recent ID or `flint history --clear --confirm` to 
 
 ## Update scripts that read secrets
 
-If a script reads a secret with `--field`, add `--reveal`. Without it, Flint refuses a known hidden field before sending a request. If Flint recognizes the secret only in the response, it exits with an error and tells you when the write succeeded. Don't repeat a successful write. For example, to capture a new sandbox key, run the command in a private shell with tracing off.
+If a script reads a secret with `--field`, add `--reveal`. Without it, Flint refuses a known hidden field before sending a request. For example, to capture a new sandbox key, run the command in a private shell with tracing off.
 
 ```sh
 key=$(flint api-keys create --name ci --access read_only --confirm --reveal --field secret_key)
@@ -28,6 +28,8 @@ flint api-keys create --name ci --access read_only --confirm --secrets-file ./ci
 ```
 
 - Human, JSON, NDJSON, `--select`, and `--jq` output now show `[REDACTED]` for hidden values. Checkout, invoice, access, exchange payment, and payment action links stay visible.
+- Masked lists and objects keep their structure. For example, `--jq '.data.gift_card_codes[0].code'` returns `[REDACTED]` when the refund includes a gift card code.
+- If output fails after a successful write, Flint exits with code 3 and sets `error.retryable` to `false` in JSON. Don't repeat the write. Check the error for the resource ID and saved file path.
 - In the [official container](../README.md#run-in-a-container) or with `CI=true`, choose a persistent `--secrets-file` or pass `--reveal`. Otherwise, commands that can issue one-time secrets stop before sending.
 - On a persistent machine, Flint saves one-time keys (including demo keys), signing secrets, partner app client secrets, and gift card codes under `secrets/` in the Flint config directory. The path goes to stderr. For unknown raw writes, Flint saves every field it hides.
 - `--secrets-file PATH` saves all hidden fields from a write, including customer session tokens and upload targets. Reads never create a file. Flint refuses existing files and symbolic links at the destination and removes unused files. Move the values to your secret store, then delete the file.

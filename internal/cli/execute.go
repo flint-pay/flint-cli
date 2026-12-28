@@ -116,6 +116,7 @@ func (a *App) executeAPI(ctx context.Context, cmd *Command, opts Options, resolv
 		if opts.Input != "" {
 			input, _ := json.Marshal(req.OriginalInput)
 			retryOpts.Input = string(input)
+			retryOpts.preflightInput = nil
 		}
 		retryOpts.IdempotencyKey = "" // The new version changes the body, so it needs a fresh replay key.
 		req, e = a.prepareRequest(ctx, cmd, retryOpts, resolved, key, baseURL)

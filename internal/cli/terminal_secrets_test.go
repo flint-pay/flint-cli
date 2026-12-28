@@ -205,7 +205,11 @@ func TestTerminalSecretsInterruptedAndFailedWrite(t *testing.T) {
 	})
 	app.Context = ctx
 	path := filepath.Join(t.TempDir(), "secret.json")
+	app.credentialStore = "original"
 	app.Run(keyArgs("--secrets-file", path))
+	if app.credentialStore != "original" || app.Context != ctx {
+		t.Fatal("interrupted output changed the caller's state")
+	}
 	if raw, err := os.ReadFile(path); err != nil || !bytes.Contains(raw, []byte(issuedKey)) || strings.Contains(out.String()+stderr.String(), issuedKey) {
 		t.Errorf("interrupted save: %v %s %s", err, out, stderr)
 	}
@@ -547,5 +551,116 @@ func TestMCPSecretRefundHistory(t *testing.T) {
 	history, err := app.loadHistory()
 	if err != nil || len(history.Entries) != 2 || history.Entries[0].ID != "ref_fixture" || history.Entries[1].ID != "gc_new" {
 		t.Fatalf("unexpected refund history: %v %v", history, err)
+	}
+}
+
+func TestTerminalSecretRefundJQ(t *testing.T) {
+	const reply = `{"data":{"refund_id":"ref_fixture","gift_card_codes":[{"gift_card_id":"gc_fixture","code":"private-fixture"}]}}`
+	app, out, stderr := secretTestApp(t, func(*http.Request) *http.Response {
+		return outcomeResponse(200, "req_refund", reply)
+	})
+	args := []string{"refunds", "create", "--order-id", "ord_fixture", "--refund-type", "full", "--confirm", "--idempotency-key", "refund-fixture"}
+	if exit := app.Run(append(args, "--jq", ".data.gift_card_codes[0].code", "-o", "json")); exit != 0 || strings.TrimSpace(out.String()) != `"[REDACTED]"` || strings.Contains(stderr.String(), "private-fixture") {
+		t.Fatalf("masked result: %d %s %s", exit, out, stderr)
+	}
+	path := filepath.Join(t.TempDir(), "refund.json")
+	exit, body := runJSON(t, app, out, append(args, "--secrets-file", path, "--jq", `error("send again")`)...)
+	if exit != ExitAuth || lookupPathValue(body, "error.retryable") != false ||
+		lookupPathValue(body, "error.details.resource_id") != "ref_fixture" ||
+		lookupPathValue(body, "error.details.secrets_file") != path ||
+		lookupPathValue(body, "error.details.idempotency_key") != "refund-fixture" ||
+		!strings.Contains(out.String(), "request succeeded") || !strings.Contains(out.String(), "Do not send it again") ||
+		strings.Contains(out.String(), "send again") || strings.Contains(out.String()+stderr.String(), "private-fixture") {
+		t.Fatalf("applied refund: %d %s %s", exit, out, stderr)
+	}
+	if raw, err := os.ReadFile(path); err != nil || !bytes.Contains(raw, []byte("private-fixture")) {
+		t.Fatalf("lost saved code: %v", err)
+	}
+}
+
+func TestTerminalSecretRawWriteOutputFailure(t *testing.T) {
+	for _, flag := range []string{"--field", "--select", "--jq"} {
+		t.Run(flag, func(t *testing.T) {
+			calls := 0
+			app, out, stderr := secretTestApp(t, func(*http.Request) *http.Response {
+				calls++
+				return outcomeResponse(200, "req_fixture", `{"data":{"widget_id":"widget_example","signing_secret":"private-fixture"}}`)
+			})
+			selector := "widget_iid"
+			if flag == "--jq" {
+				selector = "["
+			}
+			args := []string{"api", "POST", "/v1/future", "--confirm", flag, selector}
+			if exit := app.Run(args); exit != ExitAuth || calls != 1 || out.Len() != 0 ||
+				strings.Contains(stderr.String(), "private-fixture") || !strings.Contains(stderr.String(), "request succeeded") ||
+				!strings.Contains(stderr.String(), "Do not send it again") || !strings.Contains(stderr.String(), "widget_example") ||
+				!strings.Contains(stderr.String(), "Saved secrets") {
+				t.Fatalf("applied raw write: %d %s %s", exit, out, stderr)
+			}
+		})
+	}
+}
+
+func TestTerminalSecretConditionalPreflight(t *testing.T) {
+	app, _, _ := testApp(t, "http://127.0.0.1:1")
+	t.Setenv("CI", "true")
+	for _, tc := range []struct {
+		args   string
+		refuse bool
+	}{
+		{"tax-calculation-callbacks delete tcb_example", false},
+		{"api DELETE /v1/tax-calculation-callbacks/tcb_example", false},
+		{"webhook-endpoints create --url https://example.com", false},
+		{"webhook-endpoints create --signing-methods jwt", false},
+		{"webhook-endpoints create --signing-methods jwt,hmac", true},
+		{"webhook-endpoints update whep_example --signing-methods jwt --signing-methods hmac", true},
+		{"webhook-endpoints update whep_example --add-signing-methods hmac", true},
+		{"webhook-endpoints update whep_example --remove-signing-methods hmac", false},
+		{"webhook-endpoints update whep_example --input " + `{"signing_methods":["hmac"]}` + " --signing-methods jwt", false},
+		{"webhook-endpoints update whep_example --input " + `{"signing_methods":["jwt"]}` + " --signing-methods hmac", true},
+		{"api PATCH /v1/webhook-endpoints/whep_example --input " + `{"signing_methods":["hmac"]}`, true},
+		{"api POST /v1/webhook-endpoints --input " + `{"signing_methods":["jwt"]}`, false},
+		{"sandboxes create --name demo", false},
+		{"sandboxes create --name demo --issue-test-key false", false},
+		{"sandboxes create --name demo --issue-test-key true --access read_only", true},
+		{"api POST /v1/sandboxes --input " + `{"issue_test_key":true}`, true},
+		{"api POST /v1/sandboxes --input " + `{"issue_test_key":false}`, false},
+		{"api POST /v1/sandboxes --input missing.json", true},
+		{"refunds create --order-id ord_fixture --refund-type full", true},
+	} {
+		t.Run(tc.args, func(t *testing.T) {
+			cmd, opts, _, err := parseInvocation(app.Registry, strings.Fields(tc.args))
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = app.prepareSecrets(resolveAPICommand(cmd, opts), &opts)
+			defer opts.secrets.close()
+			if (err != nil) != tc.refuse || err != nil && err.Code != "SECRETS_DESTINATION_REQUIRED" {
+				t.Fatalf("refuse=%v, got %v", tc.refuse, err)
+			}
+		})
+	}
+}
+
+func TestTerminalSecretPreflightReusesInput(t *testing.T) {
+	sent := 0
+	app, out, stderr := secretTestApp(t, func(r *http.Request) *http.Response {
+		sent++
+		var body map[string]any
+		dec := json.NewDecoder(r.Body)
+		dec.UseNumber()
+		if err := dec.Decode(&body); err != nil || lookupPathValue(body, "signing_methods.0") != "jwt" || body["expected_version"] != json.Number("9007199254740993") {
+			t.Errorf("unexpected request: %v, %v", body, err)
+		}
+		return outcomeResponse(200, "req_fixture", `{"data":{"webhook_endpoint_id":"whep_example"}}`)
+	})
+	t.Setenv("FLINT_CLI_CONTAINER", "true")
+	args := []string{"webhook-endpoints", "update", "whep_example", "--input", "-", "--idempotency-key", "fixture-key"}
+	for _, method := range []string{"hmac", "jwt"} {
+		app.Stdin = strings.NewReader(fmt.Sprintf(`{"expected_version":9007199254740993,"signing_methods":[%q]}`, method))
+		exit := app.Run(args)
+		if method == "hmac" && (exit != ExitAuth || sent != 0) || method == "jwt" && (exit != 0 || sent != 1) {
+			t.Fatalf("%s: %d %d %s %s", method, exit, sent, out, stderr)
+		}
 	}
 }

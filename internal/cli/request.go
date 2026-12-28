@@ -99,9 +99,13 @@ func (a *App) prepareRequest(ctx context.Context, cmd *Command, opts Options, re
 			fmt.Fprintln(a.Stderr, "warning: "+warning)
 		}
 	}
-	body, inputErr := a.readInput(opts.Input)
-	if inputErr != nil {
-		return req, inputErr
+	body := opts.preflightInput
+	if body == nil {
+		var inputErr *CLIError
+		body, inputErr = a.readInput(opts.Input)
+		if inputErr != nil {
+			return req, inputErr
+		}
 	}
 	inputBody := deepCopyMap(body)
 	req.OriginalInput = inputBody

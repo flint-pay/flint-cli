@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -40,11 +42,11 @@ func (a *App) prepareSecrets(cmd *Command, opts *Options) *CLIError {
 			return nil
 		}
 		if strings.EqualFold(os.Getenv("CI"), "true") || os.Getenv("FLINT_CLI_CONTAINER") == "true" {
-			if !unknown {
+			if !unknown && a.requestsSecret(cmd, opts) {
 				return configError("SECRETS_DESTINATION_REQUIRED", "This command can issue a one-time secret. In CI or a container, pass --secrets-file PATH on persistent storage or --reveal before sending.", nil)
 			}
-			// A newer operation can issue an unknown credential. A temporary
-			// folder cannot preserve it, so use the emergency handoff if needed.
+			// An unexpected credential still needs an emergency handoff.
+			// A temporary folder cannot preserve it.
 			opts.secrets = &secretFile{reserveErr: errors.New("no persistent destination was provided")}
 			return nil
 		}
@@ -69,6 +71,40 @@ func issuesSecret(id string) bool {
 		}
 	}
 	return false
+}
+
+// In ephemeral environments a shared response schema alone isn't enough
+// to refuse a request. Inspect the same input and flag overrides we'll send.
+func (a *App) requestsSecret(cmd *Command, opts *Options) bool {
+	switch cmd.OperationID {
+	case "createWebhookEndpoint", "updateWebhookEndpoint", "createSandbox":
+	default:
+		return true
+	}
+	if opts.Input != "" {
+		body, err := a.readInput(opts.Input)
+		if err != nil {
+			return true
+		}
+		opts.preflightInput = body
+	}
+	if cmd.OperationID == "createSandbox" {
+		if flag := lastRawOption(*opts, "issue-test-key"); flag != "" {
+			issue, err := strconv.ParseBool(flag)
+			return err != nil || issue
+		}
+		return opts.preflightInput["issue_test_key"] == true
+	}
+	for _, arg := range cmd.Arguments {
+		if arg.BodyPath != "signing_methods" || arg.ArrayEdit == "remove" {
+			continue
+		}
+		if values := argumentValues(arg, *opts); len(values) > 0 {
+			return slices.Contains(values, "hmac")
+		}
+	}
+	methods, _ := opts.preflightInput["signing_methods"].([]any)
+	return slices.Contains(methods, any("hmac"))
 }
 
 // Check the first successful issuance. Replays can omit an expired secret.
@@ -173,7 +209,20 @@ func secretResourceID(cmd *Command, value any) string {
 	if id, ok := firstStringAt(data, "gift_card.gift_card_id", "sandbox.sandbox_id", "partner_app_id", "webhook_endpoint_id", "delivery_rate_callback_id", "tax_calculation_callback_id", "refund_id", "api_key_id", "demo_session_id", "customer_session_id", "checkout_session_id", "license_key_id", "file_id", "id"); ok {
 		return id
 	}
-	return primaryHistoryID(value, historyPrefixForCommand(cmd.CanonicalName))
+	if id := primaryHistoryID(value, historyPrefixForCommand(cmd.CanonicalName)); id != "" {
+		return id
+	}
+	// A newer raw route can have a resource ID the catalog doesn't know.
+	var id string
+	for name, field := range mcpObject(data) {
+		if text, ok := field.(string); ok && text != "" && isPublicResourceID(name) {
+			if id != "" {
+				return "" // Ambiguous related IDs.
+			}
+			id = text
+		}
+	}
+	return id
 }
 
 func (s *secretFile) write(record secretRecord) error {

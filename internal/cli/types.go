@@ -142,6 +142,7 @@ type Options struct {
 	WaitFor         []string
 	Progress        string
 	Input           string
+	preflightInput  map[string]any // Reuse the exact JSON checked before authentication, including stdin.
 	Paginate        bool
 	Preview         bool
 	Clear           bool

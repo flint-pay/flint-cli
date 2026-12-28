@@ -93,7 +93,7 @@ func (a *App) writeError(err *CLIError, opts Options) {
 			e["details"] = map[string]any{}
 		}
 		writer := a.Stdout
-		if !opts.streamCommand && opts.Output == "ndjson" {
+		if !opts.streamCommand && opts.Output == "ndjson" || err.requestSent && err.Code == "OUTPUT_WRITE_FAILED" {
 			writer = a.Stderr
 		}
 		var display any = body
@@ -293,6 +293,40 @@ func applyCommandOutputTransforms(ctx context.Context, value any, cmd *Command, 
 	return applyOutputTransforms(ctx, value, opts)
 }
 
+// A presentation failure cannot change the outcome of a completed write.
+// Keep the original error code and key, but never attach retry instructions.
+func appliedOutputError(e *CLIError, cmd *Command, value any, opts Options) *CLIError {
+	message := "The request succeeded. Do not send it again. "
+	switch e.Code {
+	case "REVEAL_REQUIRED":
+		e.Code = "SECRET_FIELD_HIDDEN"
+		message += "Flint hid the selected value because it contains a secret."
+	case "JQ_EVALUATION_FAILED", "INVALID_JQ":
+		// A jq error can contain arbitrary text from the response.
+		message += "Flint could not apply --jq to the response."
+	default:
+		message += e.Message
+	}
+	details := map[string]any{}
+	if id := secretResourceID(cmd, value); id != "" && id != mcpRedacted {
+		details["resource_id"] = id
+		message += " Resource ID: " + terminalSafe(id)
+	}
+	if file := opts.secrets; file != nil && file.saved {
+		details["secrets_file"] = file.file.Name()
+		message += " Saved secrets: " + terminalSafe(file.file.Name())
+	}
+	if opts.IdempotencyKey != "" {
+		details["idempotency_key"] = opts.IdempotencyKey
+	}
+	retryable := false
+	return &CLIError{
+		Type: errorTypeConfiguration, ExitCode: ExitAuth, Code: e.Code, Param: e.Param,
+		Message: message, Details: details, Cause: e, requestSent: true,
+		idempotencyKey: opts.IdempotencyKey, retryable: &retryable,
+	}
+}
+
 func (a *App) writeResult(value any, cmd *Command, opts Options) *CLIError {
 	value, err := applyCommandOutputTransforms(a.commandContext(), value, cmd, opts)
 	if err != nil {
@@ -308,9 +342,6 @@ func (a *App) writeResult(value any, cmd *Command, opts Options) *CLIError {
 		if !opts.Reveal && a.mcpGate == nil {
 			for _, v := range values {
 				if v == mcpRedacted {
-					if cmd != nil && !opts.DryRunClient() && resolveAPICommand(cmd, opts).Mutation {
-						return configError("SECRET_FIELD_HIDDEN", "The request succeeded. Do not send it again. Flint hid the selected value because it contains a secret.", nil)
-					}
 					return fieldRevealRequired()
 				}
 			}

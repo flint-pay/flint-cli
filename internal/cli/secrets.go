@@ -98,6 +98,27 @@ func mcpMaskSecret(name string, value any) string {
 	return mcpRedacted
 }
 
+// Keep selectors and jq paths usable without exposing any value in a
+// protected container. MCP keeps its single marker for the whole field.
+func maskedShape(value any) any {
+	switch node := value.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(node))
+		for key, item := range node {
+			out[key] = maskedShape(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(node))
+		for i, item := range node {
+			out[i] = maskedShape(item)
+		}
+		return out
+	default:
+		return mcpRedacted
+	}
+}
+
 func (s *responseSecrets) mask(value any, path string) any {
 	fields := s.fields
 	if _, isText := value.(string); isText && s.terminal && s.classes[path] == "link" {
@@ -105,7 +126,7 @@ func (s *responseSecrets) mask(value any, path string) any {
 	}
 	if secret, present := fields[path]; present {
 		if s.terminal {
-			return mcpRedacted
+			return maskedShape(secret)
 		}
 		return mcpMaskSecret(filepath.Base(path), secret)
 	}
@@ -312,9 +333,9 @@ func (s *responseSecrets) discover(operationID string, value any) {
 			s.schema(value, "", operationID, mcpObject(content["schema"]), map[string]bool{})
 		}
 	}
-	// The tax callback's create and read operations share a schema. A
-	// repeatable read can never issue the initial signing secret.
-	if operationID == "getTaxCalculationCallback" || operationID == "listTaxCalculationCallbacks" {
+	// Reads and archival share the creation schema but cannot issue a key.
+	switch operationID {
+	case "getTaxCalculationCallback", "listTaxCalculationCallbacks", "deleteTaxCalculationCallback":
 		for path, class := range s.classes {
 			if class == "save" {
 				s.classes[path] = "mask"

@@ -483,7 +483,7 @@ It does not suggest resource IDs or history values. Reload after upgrading Flint
 
 ### Read or save secrets
 
-Flint shows `[REDACTED]` for secrets in human, JSON, and NDJSON output. This applies before `--select` and `--jq` run. Checkout URLs, public invoice URLs, access links, exchange payment links, and payment action links stay visible. Share them only with the intended recipient.
+Flint shows `[REDACTED]` for secrets in human, JSON, and NDJSON output. Masked lists and objects keep their structure, so you can still use `--select` and `--jq` on them. Checkout URLs, public invoice URLs, access links, exchange payment links, and payment action links stay visible. Share them only with the intended recipient.
 
 By default, Flint saves one-time API keys (including sandbox and demo keys), webhook and callback signing secrets, partner app client secrets, and gift card codes in a new file under `secrets/` in the Flint config directory. It prints the path on stderr, even with `--quiet`. Short-lived tokens, payment client secrets, upload targets, and values you can read again stay hidden without an automatic file.
 
@@ -499,13 +499,15 @@ key=$(flint api-keys create --name ci --access read_only --confirm --reveal --fi
 
 Flint checks the destination before sending a write. It won't overwrite a file or follow a symbolic link at the file or the automatic `secrets` directory. Parent directories can be links. On Unix, the file has mode `0600` and the automatic directory has mode `0700`. The JSON file contains `operation`, `resource_id`, `created_at` (UTC), and `fields` keyed by JSON Pointer, such as `/data/secret_key`. Move secrets to your secret store and delete the file.
 
-In [the official container](#run-in-a-container) or with `CI=true`, choose a persistent file or pass `--reveal` before running a command that can issue a one-time secret. With `--reveal`, Flint skips the automatic file. For a raw write to a route the CLI doesn't recognize, Flint treats every hidden field as a one-time secret.
+In [the official container](#run-in-a-container) or with `CI=true`, choose a persistent file or pass `--reveal` before running a command that can issue a one-time secret. For webhook endpoint creation and updates, this applies when you request `hmac` signing. For sandbox creation, it applies when you request a test key. Refunds can issue gift card codes, so `refunds create` always requires a choice in these environments.
+
+With `--reveal`, Flint skips the automatic file. For a raw write to a route the CLI doesn't recognize, Flint treats every hidden field as a one-time secret.
 
 Keep stderr private. If Flint can't save a one-time secret after a write, it prints the value and a warning there. A command that only sometimes issues a secret, such as `refunds create`, can still run when the automatic directory is unavailable. If a requested file fails after the write succeeds, Flint exits with an error. Don't send the write again.
 
 If you press Ctrl-C while waiting for a one-time secret, Flint keeps waiting and prints recovery instructions, including the idempotency key when available. Press Ctrl-C again to stop waiting.
 
-Flint rejects `--field` for a known hidden field before sending the request unless you add `--reveal`. If Flint first recognizes a secret in the response, it exits with an error instead of printing the marker as the selected value. Check whether the write succeeded before retrying.
+Flint rejects `--field` for a known hidden field before sending the request unless you add `--reveal`. If Flint first recognizes a secret in the response, it exits with an error instead of printing the marker as the selected value. If `--jq`, `--field`, `--select`, or a broken pipe prevents output after a successful write, Flint exits with code 3. It reports the resource ID and saved file path when available. Don't repeat the write.
 
 `flint auth token` and `flint license-keys reveal` print the requested credential. `flint webhook-endpoints sign-delivery` prints the signed body and headers. Invoice PDFs contain the shareable invoice link. You can still use `--save-to invoice.pdf` or pipe the bytes with `--save-to -` without adding `--reveal`.
 

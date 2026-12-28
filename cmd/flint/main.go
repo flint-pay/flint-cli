@@ -65,7 +65,13 @@ func run(argv []string) (exitCode int) {
 func signalContext(parent context.Context) (context.Context, func(), func() <-chan struct{}) {
 	ctx, cancel := context.WithCancel(parent)
 	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	// Preserve nohup and the shell's handling of background jobs.
+	signal.Notify(signals, syscall.SIGTERM)
+	for _, sig := range []os.Signal{os.Interrupt, syscall.SIGHUP} {
+		if !signal.Ignored(sig) {
+			signal.Notify(signals, sig)
+		}
+	}
 	var waiting atomic.Bool
 	abort := make(chan struct{})
 	done := make(chan struct{})
