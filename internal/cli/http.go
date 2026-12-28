@@ -654,9 +654,9 @@ func retryDelay(attempt int, retryAfter string, remaining time.Duration, random 
 		if wait >= remaining {
 			return wait
 		}
-		// Spread retries after Flint's minimum. Limit the window before sampling
-		// so even a short remaining budget allows a retry (random is in [0, 1)).
-		window := min(max(500*time.Millisecond, wait/4), 5*time.Second, remaining-wait)
+		// Spread retries after Flint's minimum. Leave at least half the time after
+		// that wait for the next attempt (random is in [0, 1)).
+		window := min(max(500*time.Millisecond, wait/4), 5*time.Second, (remaining-wait)/2)
 		return wait + time.Duration(random*float64(window))
 	}
 	// A zero or expired Retry-After adds nothing to the usual backoff.

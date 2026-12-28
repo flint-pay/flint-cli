@@ -334,7 +334,7 @@ func TestRetryAfterWithinDeadline(t *testing.T) {
 		ctx, cancel := context.WithDeadline(t.Context(), deadline)
 		defer cancel()
 		header := start.Add(2 * time.Second).UTC().Format(http.TimeFormat)
-		if got := retryDelay(1, header, time.Until(deadline), 0.9); got != 2090*time.Millisecond {
+		if got := retryDelay(1, header, time.Until(deadline), 0.9); got != 2045*time.Millisecond {
 			t.Fatalf("shortened delay=%s", got)
 		}
 		app.HTTPClient = &http.Client{Transport: listenRoundTripFunc(func(*http.Request) (*http.Response, error) {

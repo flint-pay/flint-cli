@@ -230,13 +230,12 @@ func TestSignupTwoPhasePersistsOnboardingInputs(t *testing.T) {
 				}
 				signupFlowSuccess(t, w, r)
 			})
-			args := append(append([]string{}, signupFlowStartArgs...), "--country", "ca", "--website-url", "https://example.test", "--support-email", "support@example.test", "--support-phone", "+15555550100", "--support-url", "https://example.test/support", "--requested-capability", "payments", "--requested-capability", "refunds", "--no-input", "--output", "json")
+			args := append(append([]string{}, signupFlowStartArgs...), "--website-url", "https://example.test", "--support-email", "support@example.test", "--support-phone", "+15555550100", "--support-url", "https://example.test/support", "--no-input", "--output", "json")
 			if exit := app.Run(args); exit != ExitOK || verifies != 0 {
 				t.Fatalf("start exit=%d out=%s", exit, out)
 			}
 			pending := signupTestLoadPending(t, app)
 			want := map[string][]string{
-				"country": {"ca"}, "requested-capability": {"payments", "refunds"},
 				"website-url": {"https://example.test"}, "support-email": {"support@example.test"},
 				"support-phone": {"+15555550100"}, "support-url": {"https://example.test/support"},
 			}
@@ -246,7 +245,7 @@ func TestSignupTwoPhasePersistsOnboardingInputs(t *testing.T) {
 			args = []string{"signup", "--verification-code", "123456", "--no-input", "--output", "json"}
 			resumed := *app
 			if override {
-				args = append(args, "--country", "us", "--website-url", "https://new.example.test", "--requested-capability", "transfers")
+				args = append(args, "--website-url", "https://new.example.test")
 				if exit := resumed.Run(args); exit != ExitUsage || !strings.Contains(out.String(), "SIGNUP_INPUT_MISMATCH") || verifies != 0 {
 					t.Fatalf("changed creation profile was accepted: out=%s stderr=%s", out, stderr)
 				}

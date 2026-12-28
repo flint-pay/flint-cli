@@ -79,12 +79,10 @@ func additionalCommands(page []Arg, input Arg) []*Command {
 				flag("business_name", "string", "", "", "Business name buyers see; set when signup creates a merchant", false),
 				flag("timezone", "string", "", "", "IANA business time zone for the new merchant, such as America/Chicago", false),
 				flag("verification_code", "string", "", "", "Email verification code; resumes signup saved in this profile", false),
-				flag("country", "string", "", "", "ISO 3166-1 alpha-2 business country", false),
 				flag("website_url", "string", "", "", "Public business website URL", false),
 				flag("support_email", "string", "", "", "Customer support email", false),
 				flag("support_phone", "string", "", "", "Customer support phone", false),
 				flag("support_url", "string", "", "", "Customer support URL", false),
-				{Name: "requested_capability", Flag: "--requested-capability", Type: "string", Repeat: true, Description: "Requested onboarding capability; repeat for multiple capabilities"},
 			},
 			Examples: ex(
 				"flint signup",

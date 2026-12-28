@@ -254,7 +254,7 @@ func (a *App) verifySignupChallenge(reader *bufio.Reader, opts Options, profile 
 // Keep only onboarding inputs, never unrelated command flags or credentials.
 var signupCreationProfileFlags = []string{"business-name", "timezone", "website-url", "support-email", "support-phone", "support-url"}
 
-var signupInputFlags = []string{"business-name", "timezone", "country", "website-url", "support-email", "support-phone", "support-url", "requested-capability"}
+var signupInputFlags = []string{"business-name", "timezone", "website-url", "support-email", "support-phone", "support-url"}
 
 func signupInputs(opts Options) map[string][]string {
 	inputs := map[string][]string{}

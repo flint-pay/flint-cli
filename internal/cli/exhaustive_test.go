@@ -1275,13 +1275,10 @@ func testExhaustiveSignup(t *testing.T) {
 		"--first-name", "Ada",
 		"--last-name", "Lovelace",
 		"--verification-code", "482193",
-		"--country", "us",
 		"--website-url", "https://example.com",
 		"--support-email", "support@example.com",
 		"--support-phone", "+12125550123",
 		"--support-url", "https://example.com/support",
-		"--requested-capability", "payments",
-		"--requested-capability", "webhooks",
 		"--no-input",
 		"--output", "json",
 	})
