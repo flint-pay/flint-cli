@@ -85,13 +85,13 @@ func TestAccessCompatibilityLocalGuardsUseMode(t *testing.T) {
 	}
 }
 
-func TestAccessCompatibilitySignupFallbackOnlyOn404(t *testing.T) {
+func TestAccessCompatibilitySignupIssuesOneSandboxKey(t *testing.T) {
 	for _, status := range []int{200, 400, 401, 403, 404, 409, 429, 500} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
 			var paths, keys []string
 			var bodies []map[string]any
 			app, out, _ := signupFlowApp(t, func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/v1/sandboxes/test_new/api-keys" && r.URL.Path != "/v1/api-keys" {
+				if r.URL.Path != "/v1/api-keys" {
 					signupFlowSuccess(t, w, r)
 					return
 				}
@@ -108,27 +108,23 @@ func TestAccessCompatibilitySignupFallbackOnlyOn404(t *testing.T) {
 					t.Fatal(err)
 				}
 				bodies = append(bodies, body)
-				if r.URL.Path == "/v1/sandboxes/test_new/api-keys" && status != 200 {
+				if status != 200 {
 					w.WriteHeader(status)
-					fmt.Fprint(w, `{"error":{"code":"ISSUANCE_REFUSED","message":"refused","remediation":{"retry":"none"}}}`)
+					fmt.Fprint(w, refusal("ISSUANCE_REFUSED", "unknown", "none"))
 					return
 				}
 				fmt.Fprint(w, `{"data":{"api_key_id":"key_new","merchant_id":"mer_new","secret_key":"flint_test_synthetic_new"}}`)
 			})
 			exit, _ := runJSON(t, app, out, append(append([]string{}, signupFlowStartArgs...), "--verification-code", "123456", "--no-input")...)
-			wantPaths := []string{"/v1/sandboxes/test_new/api-keys"}
-			wantBodies := []map[string]any{{"name": "Flint CLI", "access": "full"}}
-			if status == 404 {
-				wantPaths = append(wantPaths, "/v1/api-keys")
-				wantBodies = append(wantBodies, map[string]any{"name": "Flint CLI", "access": "full", "sandbox_id": "test_new"})
-			}
+			wantPaths := []string{"/v1/api-keys"}
+			wantBodies := []map[string]any{{"name": "Flint CLI", "access": "full", "sandbox_id": "test_new"}}
 			if !reflect.DeepEqual(paths, wantPaths) || !reflect.DeepEqual(bodies, wantBodies) {
 				t.Fatalf("paths=%v bodies=%v", paths, bodies)
 			}
-			if keys[0] == "" || len(keys) == 2 && keys[1] != keys[0] {
+			if keys[0] == "" {
 				t.Fatal("missing or changed issuance idempotency key")
 			}
-			if (status == 200 || status == 404) != (exit == ExitOK) {
+			if status == 200 && exit != ExitOK || status != 200 && exit != ExitUnknown {
 				t.Fatalf("status=%d exit=%d out=%s", status, exit, out)
 			}
 		})
@@ -162,28 +158,11 @@ func TestAccessCompatibilitySignupWithoutRetiredReadiness(t *testing.T) {
 			if !sandboxInVerify {
 				want = append(want, "/v1/onboarding/state")
 			}
-			want = append(want, "/v1/sandboxes/test_new/api-keys")
+			want = append(want, "/v1/api-keys")
 			if !reflect.DeepEqual(paths, want) {
 				t.Fatalf("paths=%v want=%v", paths, want)
 			}
 		})
-	}
-}
-
-func TestAccessCompatibilitySignupFallbackFailureStops(t *testing.T) {
-	var paths []string
-	app, out, _ := signupFlowApp(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/sandboxes/test_new/api-keys" && r.URL.Path != "/v1/api-keys" {
-			signupFlowSuccess(t, w, r)
-			return
-		}
-		paths = append(paths, r.URL.Path)
-		w.WriteHeader(http.StatusNotFound)
-		fmt.Fprint(w, `{"error":{"code":"NOT_FOUND","message":"no such route"}}`)
-	})
-	exit, _ := runJSON(t, app, out, append(append([]string{}, signupFlowStartArgs...), "--verification-code", "123456", "--no-input")...)
-	if exit == ExitOK || !reflect.DeepEqual(paths, []string{"/v1/sandboxes/test_new/api-keys", "/v1/api-keys"}) {
-		t.Fatalf("paths=%v exit=%d output=%s", paths, exit, out)
 	}
 }
 

@@ -312,7 +312,6 @@ func (a *App) localAuthImport(cmd *Command, opts Options) int {
 		if opts.NoInput || !a.IsTTY() {
 			return a.fail(configError("CREDENTIAL_INPUT_REQUIRED", "flint auth import requires a TTY or --stdin.", nil), opts)
 		}
-		fmt.Fprint(a.Stderr, "Flint API key: ")
 		if f, ok := a.Stdin.(*os.File); ok {
 			raw, err := a.readPassword(f)
 			fmt.Fprintln(a.Stderr)
@@ -487,7 +486,14 @@ func (a *App) localLogout(cmd *Command, opts Options) int {
 			ctx, cancel := context.WithTimeout(withOAuthContext(a.commandContext(), resolved.ContextID), opts.Timeout)
 			defer cancel()
 			if e := a.revokeOAuth(ctx, credential); e != nil {
-				persistenceErr = configError("OAUTH_REVOCATION_FAILED", "Could not revoke the OAuth session. Your local credential was retained so you can retry flint auth logout.", nil)
+				// Do not echo the endpoint's response or the refresh token.
+				persistenceErr = configError("OAUTH_REVOCATION_FAILED", "Flint kept your local credential because it could not confirm session revocation.", nil)
+				if e.ExitCode == ExitUnknown {
+					persistenceErr.ExitCode, persistenceErr.unanswered = ExitUnknown, e.unanswered
+					persistenceErr.Message += " " + (writeOutcome{true, e.unanswered}).explanation() + " Check your Flint sessions before retrying logout."
+				} else if e.ExitCode == ExitNetwork {
+					persistenceErr.ExitCode = ExitNetwork
+				}
 				return persistenceErr
 			}
 		}

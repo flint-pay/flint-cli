@@ -124,7 +124,7 @@ func mcpErrorKey(e *CLIError) string {
 	return key
 }
 func mcpErrorUnknown(e *CLIError) bool {
-	return e.requestSent && (mcpErrorFact(e.Details, "outcome") == "unknown" || apiOutcomeUnknown(e))
+	return e.ExitCode == ExitUnknown
 }
 func (a *App) mcpCredentialSource(opts Options) string {
 	if strings.TrimSpace(os.Getenv("FLINT_ACCESS_TOKEN")) != "" {
@@ -344,6 +344,11 @@ func (a *App) mcpAPIActions(e *CLIError, policy mcpPolicy, environment string) [
 		if !ok {
 			continue
 		}
+		// A refusal may concern only the last attempt. Keep recovery
+		// reads, but do not propose a replacement for an unresolved write.
+		if mcpErrorUnknown(e) && mcpActionMethod(action) != "GET" {
+			continue
+		}
 		text, _ := action["reason_message"].(string)
 		if text == "" {
 			text = "Follow the API's suggested action."
@@ -455,8 +460,8 @@ func (a *App) mcpNextActions(cmd *Command, args map[string]any, opts Options, po
 		actions = append(actions, credential)
 	}
 	key := mcpErrorKey(e)
-	unknown := cmd != nil && mcpResultIsWrite(cmd, args) && mcpErrorUnknown(e)
-	if unknown {
+	unknown := mcpErrorUnknown(e)
+	if unknown && cmd != nil {
 		recovery := a.mcpRecoveryActions(cmd, args, policy, key, environment)
 		if len(recovery) == 0 {
 			recovery = []map[string]any{mcpUserAction("inspect the affected resources and request logs before acting again.")}
@@ -588,7 +593,7 @@ func (a *App) mcpNextActions(cmd *Command, args map[string]any, opts Options, po
 	raw := mcpErrorObject(e)
 	remediation, _ := raw["remediation"].(map[string]any)
 	retry := remediationRetry(remediation)
-	if cmd != nil && !unknown && e.Code != idempotencyOutcomeUnconfirmed && (!mcpResultIsWrite(cmd, args) || e.requestSent) {
+	if cmd != nil && !unknown && (!mcpResultIsWrite(cmd, args) || e.requestSent) {
 		switch retry {
 		case "same_request":
 			identical := maps.Clone(args)

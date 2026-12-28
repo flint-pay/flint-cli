@@ -338,7 +338,7 @@ func TestTerminalSecretRequestEcho(t *testing.T) {
 			return outcomeResponse(400, "req_invalid", `{"error":{"code":"REJECTED","message":"invalid `+testLicenseValue+`","remediation":{"next_steps":"replace `+testLicenseValue+`"}}}`)
 		})
 		args := []string{"license-keys", "validate", "--key", testLicenseValue, "--product-ids", testLicenseProduct, "-o", format, "--debug"}
-		if exit := app.Run(args); exit != ExitAPI || strings.Contains(out.String()+stderr.String(), testLicenseValue) || !strings.Contains(out.String()+stderr.String(), mcpRedacted) {
+		if exit := app.Run(args); exit != ExitUnknown || strings.Contains(out.String()+stderr.String(), testLicenseValue) || !strings.Contains(out.String()+stderr.String(), mcpRedacted) {
 			t.Fatalf("echoed request in %s: %d %s %s", format, exit, out, stderr)
 		}
 	}
@@ -565,7 +565,8 @@ func TestTerminalSecretRefundJQ(t *testing.T) {
 	}
 	path := filepath.Join(t.TempDir(), "refund.json")
 	exit, body := runJSON(t, app, out, append(args, "--secrets-file", path, "--jq", `error("send again")`)...)
-	if exit != ExitAuth || lookupPathValue(body, "error.retryable") != false ||
+	if exit != ExitUnknown || lookupPathValue(body, "error.details.request_succeeded") != true ||
+		lookupPathValue(body, "error.outcome") != "unknown" || lookupPathValue(body, "error.unanswered") != false || lookupPathValue(body, "error.retryable") != false ||
 		lookupPathValue(body, "error.details.resource_id") != "ref_fixture" ||
 		lookupPathValue(body, "error.details.secrets_file") != path ||
 		lookupPathValue(body, "error.details.idempotency_key") != "refund-fixture" ||
@@ -591,7 +592,7 @@ func TestTerminalSecretRawWriteOutputFailure(t *testing.T) {
 				selector = `error("fixture")`
 			}
 			args := []string{"api", "POST", "/v1/future", "--confirm", flag, selector}
-			if exit := app.Run(args); exit != ExitAuth || calls != 1 || out.Len() != 0 ||
+			if exit := app.Run(args); exit != ExitUnknown || calls != 1 || out.Len() != 0 ||
 				strings.Contains(stderr.String(), "private-fixture") || !strings.Contains(stderr.String(), "request succeeded") ||
 				!strings.Contains(stderr.String(), "Do not send it again") || !strings.Contains(stderr.String(), "widget_example") ||
 				!strings.Contains(stderr.String(), "Saved secrets") {
@@ -698,7 +699,7 @@ func TestTerminalAppliedWriteResourceID(t *testing.T) {
 			return outcomeResponse(200, "req_fixture", tc.reply)
 		})
 		exit, body := runJSON(t, app, out, append(tc.args, "--confirm", "--jq", `error("fixture")`)...)
-		if exit != ExitAuth || lookupPathValue(body, "error.details.resource_id") != tc.want ||
+		if exit != ExitUnknown || lookupPathValue(body, "error.details.resource_id") != tc.want ||
 			strings.Contains(out.String(), "cs_related") || strings.Contains(out.String(), "Resource ID:") != (tc.want != nil) {
 			t.Errorf("%v: %d %s", tc.args, exit, out)
 		}
@@ -716,7 +717,7 @@ func TestTerminalRevealedKeyJQRecovery(t *testing.T) {
 			})
 			exit := app.Run(keyArgs("--reveal", "--jq", "error(.data.secret_key)", "--output", format))
 			text := out.String() + stderr.String()
-			if exit != ExitAuth || strings.Contains(text, issuedKey) || !strings.Contains(text, "same-action") ||
+			if exit != ExitUnknown || strings.Contains(text, issuedKey) || !strings.Contains(text, "same-action") ||
 				!strings.Contains(text, "idempotency key") || !strings.Contains(text, "recover the one-time secret") ||
 				!strings.Contains(text, "without --jq") || !strings.Contains(text, "request succeeded") {
 				t.Fatalf("recovery: %d %s", exit, text)
@@ -733,12 +734,12 @@ func TestTerminalJQRecoveryAfterVersionConflict(t *testing.T) {
 		}
 		keys = append(keys, r.Header.Get("Idempotency-Key"))
 		if len(keys) == 1 {
-			return outcomeResponse(409, "req_conflict", `{"error":{"code":"VERSION_CONFLICT","message":"Changed"}}`)
+			return outcomeResponse(409, "req_conflict", refusal("VERSION_CONFLICT", "unknown", "after_refresh"))
 		}
 		return outcomeResponse(200, "req_updated", `{"data":{"webhook_endpoint_id":"whep_example","secret":"private-fixture"}}`)
 	})
 	exit, body := runJSON(t, app, out, "webhook-endpoints", "update", "whep_example", "--add-signing-methods", "hmac", "--idempotency-key", "first-attempt", "--reveal", "--jq", "error(.data.secret)")
-	if exit != ExitAuth || len(keys) != 2 || keys[0] == keys[1] || keys[1] == "" ||
+	if exit != ExitUnknown || len(keys) != 2 || keys[0] == keys[1] || keys[1] == "" ||
 		lookupPathValue(body, "error.details.idempotency_key") != keys[1] || strings.Contains(out.String(), "private-fixture") ||
 		!strings.Contains(out.String(), "recover the one-time secret") {
 		t.Fatalf("wrong recovery key: %d %v %s", exit, keys, out)

@@ -1,5 +1,62 @@
 # Migrating to 3.0.0
 
+## Handle exit 7 before retrying
+
+Scripts that retry on network errors must now handle exit 7 separately. A timeout after sending a write can mean it succeeded.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | The request succeeded. A payment can still be declined. |
+| 1 | API refusal, invalid response, or webhook delivery error |
+| 2 | Invalid command, arguments, or input |
+| 3 | Authentication, permissions, or configuration error |
+| 4 | Confirmation required |
+| 5 | Network failure, timeout, or cancellation with no write applied |
+| 6 | Wait condition or expected event count unmet |
+| 7 | A write may have taken effect. Check before retrying. |
+| 70 | Internal CLI error, including a missing or unsupported platform binary |
+
+A declined payment can be a successful request. In that case `flint orders pay` exits 0. Save the response from `--output json` to `result.json` and check that the order was paid before fulfilling it.
+
+```sh
+jq -e '.data.order.payment_status == "paid"' result.json
+```
+
+Check `error.outcome` before following retry advice. For `GET`, `HEAD`, or a request that never went out, the value is `not_applied`. After a write, only a Flint error that explicitly says `not_applied` can rule out a change. A missing or unfamiliar value means `unknown`, even on a 4xx response. Exit 7 takes precedence over the usual exit code.
+
+- With `unknown` and `error.unanswered: false`, Flint refused the write but couldn't rule out changes.
+- With `unknown` and `error.unanswered: true`, at least one attempt got no usable answer. This includes a lost connection, an unreadable response, a redirect, or a proxy error.
+- If `error.details.request_succeeded` is true, the write succeeded and local output failed. Don't send the write again.
+
+A later refusal, local error, or interrupt can't settle an earlier uncertain attempt. Only success or a Flint `not_applied` response with `Idempotency-Replayed: true` settles it. Each CLI invocation tracks its own attempts. A failed check in a new invocation says nothing about the earlier write.
+
+On 7, inspect the resource and request logs first. For keyed writes, `error.details.idempotency_key` holds the key sent and `error.details.retry_command` shows how to repeat the request. The command is for POSIX shells. Review it before running it. For `--input -`, supply the original JSON on stdin. Flint omits sensitive, unrecognized, or large inputs from the command. Keyless writes and raw routes outside the API snapshot have no replay guarantee. Never start a replacement while the first write is unresolved.
+
+Save one key per action before sending. Keep the same credential, environment, target, key, and request body. This example retries a network failure once and stops on 7 so you can check the result. Set `CUSTOMER_CREATE_KEY` to the key you saved and keep `customer.json` unchanged.
+
+```sh
+create_customer() {
+  flint customers create --input customer.json --output json \
+    --idempotency-key "${CUSTOMER_CREATE_KEY:?Set the saved key}"
+}
+
+status=0
+create_customer > result.json || status=$?
+if [ "$status" -eq 5 ] && jq -e '.error.retryable == true' result.json >/dev/null
+then
+  sleep 2
+  status=0
+  create_customer > result.json || status=$?
+fi
+if [ "$status" -eq 7 ]
+then
+  jq '.error | {message, unanswered, details}' result.json >&2
+fi
+exit "$status"
+```
+
+For `listen`, `trigger`, `--wait-for`, and pagination, check the failed request separately from completed steps. MCP reports the whole call in `cli.outcome` and `cli.unanswered`. An API error in the same result describes the last response.
+
 ## Pass resource IDs directly
 
 Replace `@last` and qualified references such as `@last.ord` with the ID from the previous command. Flint rejects both forms in ID arguments, ID flags, and MCP path and query inputs before it sends a request. As in 2.0.0, Flint sends them as plain text in `--input` JSON, MCP body fields, and raw `flint api` paths.
@@ -29,7 +86,7 @@ flint api-keys create --name ci --access read_only --confirm --secrets-file ./ci
 
 - Human, JSON, NDJSON, `--select`, and `--jq` output now show `[REDACTED]` for hidden values. Checkout, invoice, access, exchange payment, and payment action links stay visible.
 - Masked lists and objects keep their structure. For example, `--jq '.data.gift_card_codes[0].code'` returns `[REDACTED]` when the refund includes a gift card code.
-- If output fails after a successful write, Flint exits with code 3 and sets `error.retryable` to `false` in JSON. Don't repeat the write. Check the error for the resource ID and saved file path.
+- If output fails after a successful write, Flint exits with code 7 and sets `error.retryable` to `false` in JSON. Don't repeat the write. Check the error for the resource ID and saved file path.
 - In the [official container](../README.md#run-in-a-container) or with `CI=true`, choose a persistent `--secrets-file` or pass `--reveal`. Otherwise, commands that can issue one-time secrets stop before sending.
 - On a persistent machine, Flint saves one-time keys (including demo keys), signing secrets, partner app client secrets, and gift card codes under `secrets/` in the Flint config directory. The path goes to stderr. For unknown raw writes, Flint saves every field it hides.
 - `--secrets-file PATH` saves all hidden fields from a write, including customer session tokens and upload targets. Reads never create a file. Flint refuses existing files and symbolic links at the destination and removes unused files. Move the values to your secret store, then delete the file.

@@ -49,7 +49,7 @@ var signingMethodFamilies = []signingMethodFamily{
 
 // secretNotIssuedJSON is the 409 Flint returns when hmac is added before a
 // shared secret exists.
-const secretNotIssuedJSON = `{"error":{"type":"conflict_error","code":"ACTION_NOT_ALLOWED","message":"This resource has no shared secret.","param":"signing_methods","details":[{"code":"ACTION_NOT_ALLOWED","reason":"secret_not_issued","param":"signing_methods","message":"This resource has no shared secret."}]}}`
+const secretNotIssuedJSON = `{"error":{"outcome":"not_applied","error_source":"flint","request_id":"req_01KWM6WAHG3N9Q8T2V5XRZ7C4A","doc_url":"https://developers.withflintpay.com/docs/errors","remediation":{"retry":"none"},"type":"conflict_error","code":"ACTION_NOT_ALLOWED","message":"This resource has no shared secret.","param":"signing_methods","details":[{"code":"ACTION_NOT_ALLOWED","reason":"secret_not_issued","param":"signing_methods","message":"This resource has no shared secret."}]}}`
 
 func TestSigningMethodRequests(t *testing.T) {
 	for _, family := range signingMethodFamilies {

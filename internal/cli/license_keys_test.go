@@ -384,3 +384,39 @@ func TestLicenseKeyMCPFallbackUsesPrivateInputFile(t *testing.T) {
 		t.Fatalf("unexpected fallback: %v", result)
 	}
 }
+
+func TestLicenseUploadRecoversOnlyWithUnchangedFile(t *testing.T) {
+	for _, body := range []string{"{", `{"data":{"additions":[]}}`} {
+		for _, output := range []string{"json", "human"} {
+			app, out, stderr := testApp(t, "https://example.org")
+			file := filepath.Join(t.TempDir(), "original keys.txt")
+			if err := os.WriteFile(file, []byte(testLicenseValue+"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var batchKey string
+			app.HTTPClient = &http.Client{Transport: listenRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.URL.Path == "/v1/auth-context" {
+					return outcomeResponse(200, "", authContextJSON("sandbox")), nil
+				}
+				batchKey = r.Header.Get("Idempotency-Key")
+				return outcomeResponse(200, "req_batch", body), nil
+			})}
+			exit := app.Run([]string{"license-key-pools", "add-keys", "lkp_fixture", "--file", file, "--seller-authorization-confirmed", "--idempotency-key", "saved-upload", "--output", output})
+			text := out.String() + stderr.String()
+			command := text
+			if output == "json" {
+				var result any
+				if json.Unmarshal(out.Bytes(), &result) != nil || lookupPathValue(result, "error.unanswered") != true || lookupPathValue(result, "error.details.idempotency_key") != batchKey || lookupPathValue(result, "error.details.upload.idempotency_key") != "saved-upload" {
+					t.Fatal(text)
+				}
+				command, _ = lookupPathValue(result, "error.details.retry_command").(string)
+			} else if !strings.Contains(text, "Batch key sent: "+batchKey) {
+				t.Fatal(text)
+			}
+			if exit != 7 || batchKey == "" || batchKey == "saved-upload" || strings.Contains(text, testLicenseValue) || strings.Contains(text, "--input") || strings.Contains(text, "--idempotency-key "+batchKey) ||
+				!strings.Contains(command, "flint license-key-pools add-keys lkp_fixture") || !strings.Contains(command, file) || strings.Count(text, "--idempotency-key saved-upload") != 1 || !strings.Contains(command, "--seller-authorization-confirmed") {
+				t.Fatalf("exit=%d %s", exit, text)
+			}
+		}
+	}
+}

@@ -134,7 +134,7 @@ func (a *App) localTrigger(cmd *Command, opts Options) int {
 		if opts.Output == "human" {
 			if recipe.Resumable {
 				fmt.Fprintln(a.Stderr, "Resume: "+triggerResumeCommand(entry.Event, prefix, opts))
-			} else {
+			} else if e.ExitCode != ExitUnknown {
 				fmt.Fprintln(a.Stderr, "This recipe can't resume; start a new run.")
 			}
 		}
@@ -285,7 +285,7 @@ func (a *App) runTrigger(ctx context.Context, recipe triggerRecipe, entry trigge
 		trigger := map[string]any{"event_type": entry.Event, "completed_steps": records, "failed_step": step, "resumable": recipe.Resumable}
 		if recipe.Resumable {
 			trigger["resume"] = triggerResumeCommand(entry.Event, prefix, opts)
-		} else {
+		} else if e.ExitCode != ExitUnknown {
 			trigger["recovery"] = "This recipe can't resume; start a new run."
 		}
 		addDetails := func(original any) map[string]any {
@@ -395,6 +395,27 @@ func (a *App) runTrigger(ctx context.Context, recipe triggerRecipe, entry trigge
 		deadline := a.Now().Add(waitFor)
 		backoff := time.Second
 		var response *apiResponse
+		var display any
+		readOutputs := func(value any) *CLIError {
+			display, _ = maskResponse(operation.OperationID, value, true)
+			for name, path := range step.Outputs {
+				id, ok := triggerLookupPath(display, path)
+				if !ok || id == nil || id == "" {
+					return invalidResponseError("INVALID_RESPONSE", "Trigger response is missing "+path, nil)
+				}
+				ids[name] = id
+			}
+			for _, path := range step.Secrets {
+				if token, _ := firstStringAt(value, path); token == "" {
+					return invalidResponseError("INVALID_RESPONSE", "Trigger response is missing a checkout credential.", nil)
+				}
+			}
+			return nil
+		}
+		policy := terminalPolicy{opts: &opts, sessionToken: step.Credential != ""}
+		if len(conditions) == 0 {
+			policy.validate = readOutputs
+		}
 		for {
 			if len(conditions) > 0 && (waitCtx.Err() != nil || !a.Now().Before(deadline)) {
 				if ctx.Err() != nil {
@@ -403,13 +424,14 @@ func (a *App) runTrigger(ctx context.Context, recipe triggerRecipe, entry trigge
 				return fail(waitError(), step.Name)
 			}
 			requestCtx := context.WithValue(waitCtx, responseContractKey{}, operation)
+			requestCtx = context.WithValue(requestCtx, terminalPolicyKey{}, policy)
 			requestTimeout := opts.Timeout
 			if len(conditions) > 0 {
 				requestTimeout = min(requestTimeout, max(time.Millisecond, deadline.Sub(a.Now())))
 			}
 			response, e = a.doRequestWithin(requestCtx, requestTimeout, baseURL, stepCredential, operation.Method, path, body, stepKey, opts.Debug)
 			if e != nil {
-				if len(conditions) > 0 && ctx.Err() == nil && (waitCtx.Err() != nil || !a.Now().Before(deadline)) {
+				if e.ExitCode != ExitUnknown && len(conditions) > 0 && ctx.Err() == nil && (waitCtx.Err() != nil || !a.Now().Before(deadline)) {
 					return fail(waitError(), step.Name)
 				}
 				return fail(e, step.Name)
@@ -422,6 +444,9 @@ func (a *App) runTrigger(ctx context.Context, recipe triggerRecipe, entry trigge
 				matched = true
 			}
 			if matched {
+				if e := readOutputs(response.Value); e != nil {
+					return fail(e, step.Name)
+				}
 				break
 			}
 			display, _ := maskResponse(operation.OperationID, response.Value, true)
@@ -448,20 +473,6 @@ func (a *App) runTrigger(ctx context.Context, recipe triggerRecipe, entry trigge
 			backoff = min(backoff*2, 10*time.Second)
 		}
 		results[step.Name] = response.Value
-		display, _ := maskResponse(operation.OperationID, response.Value, true)
-		// Missing declared outputs fail closed; secrets remain only in the in-memory response.
-		for name, path := range step.Outputs {
-			value, ok := triggerLookupPath(display, path)
-			if !ok {
-				return fail(invalidResponseError("INVALID_RESPONSE", "Trigger response is missing "+path, nil), step.Name)
-			}
-			ids[name] = value
-		}
-		for _, path := range step.Secrets {
-			if value, ok := triggerLookupPath(response.Value, path); !ok || value == "" {
-				return fail(invalidResponseError("INVALID_RESPONSE", "Trigger response is missing a checkout credential.", nil), step.Name)
-			}
-		}
 		for _, name := range []string{"order_id", "customer_id", "refund_id", "checkout_session_id", "dispute_id", "payment_intent_id", "payment_method_id", "test_clock_id", "subscription_plan_id", "subscription_id", "invoice_id", "invoice_manual_payment_id"} {
 			if path, ok := step.Outputs[name]; ok {
 				value, _ := triggerLookupPath(display, path)

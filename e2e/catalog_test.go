@@ -576,3 +576,15 @@ func buildCLI(t *testing.T) string {
 func generatedBodyArgument(argument cli.Arg) bool {
 	return argument.BodyPath != "" && !strings.Contains(argument.BodyPath, ".") && argument.Name != "payment_source_token"
 }
+
+func TestUnstampedBuildRefusesUpgrade(t *testing.T) {
+	bin := buildCLI(t)
+	exit, stdout, stderr := runBuiltCLI(t, bin, []string{"version", "--output", "json"}, "", "", "", "")
+	if exit != 0 || !strings.Contains(stdout, `"cli_version":"dev"`) {
+		t.Fatalf("exit=%d %s %s", exit, stdout, stderr)
+	}
+	exit, stdout, stderr = runBuiltCLI(t, bin, []string{"upgrade", "--check", "--output", "json"}, "", "", "", "")
+	if exit != 70 || !strings.Contains(stdout, "UNRELEASED_BUILD") {
+		t.Fatalf("exit=%d %s %s", exit, stdout, stderr)
+	}
+}

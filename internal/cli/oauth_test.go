@@ -198,7 +198,7 @@ func TestOAuthLogoutRevokesBeforeDeleting(t *testing.T) {
 			}
 			exit := app.Run([]string{"auth", "logout", "--confirm", "--output", "json"})
 			if fail {
-				if exit != ExitAuth || stored() == "" {
+				if exit != ExitUnknown || !strings.Contains(out.String(), `"unanswered":true`) || stored() == "" {
 					t.Fatalf("failed revoke lost credential: %s", out)
 				}
 			} else if exit != ExitOK || stored() != "" {
@@ -284,7 +284,7 @@ func TestOAuthRefreshDuringLongCommandAndNoMutationReplay(t *testing.T) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	_, e := app.doRequest(ctx, server.URL, testOAuthAccess, "POST", "/v1/orders", []byte(`{}`), "test-idempotency", false)
-	if e == nil || e.ExitCode != ExitAuth || writes.Load() != 1 || refreshed.Load() != 1 {
+	if e == nil || e.ExitCode != ExitUnknown || !e.unanswered || writes.Load() != 1 || refreshed.Load() != 1 {
 		t.Fatalf("writes=%d refresh=%d error=%v", writes.Load(), refreshed.Load(), e)
 	}
 }

@@ -599,7 +599,7 @@ func TestOAuthTokenErrorPreservesProtocolDetails(t *testing.T) {
 	defer server.Close()
 	app, out, _ := testApp(t, server.URL)
 	app.Stdin = strings.NewReader(`{"grant_type":"refresh_token","client_id":"client_test","client_secret":"secret_test","refresh_token":"refresh_test"}`)
-	if exit := app.Run([]string{"api", "post", "/v1/oauth/token", "--input", "-", "--output", "json"}); exit != ExitAuth {
+	if exit := app.Run([]string{"api", "post", "/v1/oauth/token", "--input", "-", "--output", "json"}); exit != ExitUnknown || !strings.Contains(out.String(), `"unanswered":false`) {
 		t.Fatalf("exit=%d: %s", exit, out)
 	}
 	for _, value := range []string{"invalid_client", "Client authentication failed.", "req_oauth"} {

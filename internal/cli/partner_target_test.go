@@ -254,6 +254,7 @@ func TestPartnerMCPRecoveryKeepsMerchant(t *testing.T) {
 		cmd := mustMCPTool(t, app, name)
 		args := map[string]any{"customer_id": "cus_target", "order_id": "ord_target", "_flint": map[string]any{"merchant": "mer_target"}}
 		err := networkError("CLIENT_TIMEOUT", "Timed out", nil)
+		err.ExitCode = ExitUnknown
 		err.Details = map[string]any{"outcome": "unknown"}
 		err.idempotencyKey = "partner-recovery-key"
 		err.requestSent = true

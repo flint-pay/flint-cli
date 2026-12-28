@@ -185,17 +185,17 @@ func (a *App) mcpErrorEnvelope(cmd *Command, args map[string]any, opts Options, 
 		origin = "api"
 		errorObject = cloneErrorJSON(e.apiError).(map[string]any)
 	}
-	meta := map[string]any{"origin": origin, "exit_code": e.ExitCode}
+	meta := map[string]any{"origin": origin, "exit_code": e.ExitCode, "outcome": e.outcome(), "unanswered": e.unanswered}
 	if cmd != nil && cmd.CanonicalName != "" {
 		meta["operation"] = cmd.CanonicalName
 	}
 	if environment != "" {
 		meta["environment"] = environment
 	}
-	if mcpResultIsWrite(cmd, args) && mcpErrorUnknown(e) {
-		meta["outcome"] = "unknown"
+	if e.retryCommand != "" {
+		meta["retry_command"] = e.retryCommand
 	}
-	if key := mcpErrorKey(e); key != "" && e.requestSent && (cmd == nil || mcpResultIsWrite(cmd, args)) {
+	if key := mcpErrorKey(e); key != "" && e.requestSent && (cmd == nil || mcpResultIsWrite(cmd, args) || mcpErrorUnknown(e)) {
 		meta["idempotency_key"] = key
 	}
 	actions := a.mcpNextActions(cmd, args, opts, policy, e, environment)
@@ -232,6 +232,7 @@ func mcpLocalErrorObject(e *CLIError, cmd *Command, policy mcpPolicy) map[string
 	case map[string]any:
 		detail := cloneErrorJSON(raw).(map[string]any)
 		delete(detail, "remediation")
+		delete(detail, "retry_command")
 		details = []any{detail}
 	}
 	if len(details) == 0 {
@@ -306,7 +307,9 @@ func mcpErrorFromValue(value any, exit int) *CLIError {
 			e.apiError = cloneErrorJSON(raw).(map[string]any)
 		}
 		if meta["outcome"] == "unknown" {
-			e.Details = map[string]any{"outcome": "unknown"}
+			e.ExitCode, e.requestSent = ExitUnknown, true
+			e.unanswered, _ = meta["unanswered"].(bool)
+			e.retryCommand, _ = meta["retry_command"].(string)
 		}
 		if key, ok := meta["idempotency_key"].(string); ok {
 			e.idempotencyKey, e.requestSent = key, true

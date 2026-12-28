@@ -24,9 +24,14 @@ func (a *App) signListenDelivery(ctx context.Context, timeout time.Duration, sou
 	// Signing does not dispatch a webhook. Stay on the same event until
 	// signing succeeds, a permanent error arrives, or listening ends.
 	var retries, configurationRaces, expiredFrames int
+	var unresolved writeOutcome
 	for {
 		resp, e := a.doRequestWithin(ctx, timeout, source.baseURL, source.key, http.MethodPost, path, body, "", false)
 		if e != nil {
+			// Signatures are minted on a keyless route. A later refusal
+			// cannot settle a previous signing attempt.
+			unresolved.unknown = unresolved.unknown || e.ExitCode == ExitUnknown
+			unresolved.unanswered = unresolved.unanswered || e.unanswered
 			retry := listenSigningRetryable(e)
 			if e.HTTPStatus == http.StatusConflict && e.Code == "CONCURRENT_MODIFICATION" {
 				configurationRaces++
@@ -57,7 +62,7 @@ func (a *App) signListenDelivery(ctx context.Context, timeout time.Duration, sou
 			safe.Details = map[string]any{"reason": listenSigningReason(e)}
 			if e.HTTPStatus == http.StatusConflict && e.Code == "LIMIT_REACHED" {
 				reset := "unknown (see the endpoint's daily quota)"
-				if details, ok := e.Details.(map[string]any); ok {
+				if details := mcpErrorObject(e); details != nil {
 					if items, ok := details["details"].([]any); ok {
 						for _, item := range items {
 							detail, _ := item.(map[string]any)
@@ -70,6 +75,11 @@ func (a *App) signListenDelivery(ctx context.Context, timeout time.Duration, sou
 					}
 				}
 				safe.Message = fmt.Sprintf("The endpoint's daily signed-delivery quota is exhausted. resets_at: %s. Resume with the checkpoint cursor after the quota resets.", reset)
+			}
+			if unresolved.unknown {
+				safe.ExitCode, safe.unanswered, safe.requestSent = ExitUnknown, unresolved.unanswered, true
+				safe.Message += " " + unresolved.explanation() + " Check the endpoint and request logs before resuming from the checkpoint."
+				safe.retryable = new(bool)
 			}
 			return listenSignedDelivery{}, safe
 		}
@@ -84,6 +94,7 @@ func (a *App) signListenDelivery(ctx context.Context, timeout time.Duration, sou
 		if envelope.Data.ExpiresAt.After(a.Now()) {
 			return envelope.Data, nil
 		}
+		unresolved = writeOutcome{}
 		retries, configurationRaces = 0, 0
 		expiredFrames++
 		if expiredFrames == 3 {
@@ -100,12 +111,12 @@ func listenSigningRetryable(e *CLIError) bool {
 	// gateway failures can also arrive without a remediation field.
 	retryable, _ := e.apiError["retryable"].(bool)
 	remediation, _ := e.apiError["remediation"].(map[string]any)
-	return retryable || remediation["retry"] == "same_request" || e.ExitCode == ExitNetwork || retryableStatus(e.HTTPStatus)
+	return retryable || remediation["retry"] == "same_request" || e.Type == errorTypeNetwork || retryableStatus(e.HTTPStatus)
 }
 
 // Only published reason identifiers cross the signed-response boundary.
 func listenSigningReason(e *CLIError) string {
-	raw, _ := e.Details.(map[string]any)
+	raw := mcpErrorObject(e)
 	reason, _ := raw["reason"].(string)
 	if reason == "" {
 		if items, ok := raw["details"].([]any); ok {
@@ -125,6 +136,9 @@ func listenSigningReason(e *CLIError) string {
 	return ""
 }
 func (a *App) handleListenSigningFailure(ctx context.Context, opts Options, source listenDeliverySource, state *listenStreamState, event listenWebhookEvent, e *CLIError) *CLIError {
+	if e.unanswered {
+		return e
+	}
 	reason, apiReason := "", ""
 	switch {
 	case e.HTTPStatus == 409 && e.Code == "ACTION_NOT_ALLOWED":
@@ -148,6 +162,8 @@ func (a *App) handleListenSigningFailure(ctx context.Context, opts Options, sour
 		}
 	case e.HTTPStatus == 404 && e.Code == "RESOURCE_NOT_FOUND" && e.Param == "webhook_event_id":
 		reason = "event_not_found"
+	case e.HTTPStatus == 404 && e.Code == "RESOURCE_NOT_FOUND" && e.Param == "webhook_endpoint_id":
+		return listenEndpointNotFound(source.endpointID, state.cursor)
 	case e.HTTPStatus == 403 && e.Code == "FORBIDDEN":
 		state.cursor = event.WebhookEventID
 		state.processed++

@@ -38,7 +38,7 @@ func triggerRecipes() map[string]triggerRecipe {
 	pay := step("pay", "payOrder", map[string]any{"action": "pay", "payment_source": map[string]any{"credential_type": "stripe_payment_method", "stripe": map[string]any{"payment_method": "pm_card_visa"}}, "expected_outstanding_money": "{order.settlement_amounts.outstanding_money}"}, map[string]string{"order_id": "data.order.order_id", "payment_intent_id": "data.order_payment_attempt.payment_intents.0.payment_intent_id", "order_payment_attempt_id": "data.order_payment_attempt.order_payment_attempt_id"})
 	pay.Path = map[string]string{"order_id": "{order.order_id}"}
 	refund := step("refund", "createRefund", map[string]any{"refund_type": "full", "order_id": "{order.order_id}", "reason": "requested_by_customer"}, map[string]string{"refund_id": "data.refund_id"})
-	session := step("session", "createCheckoutSession", map[string]any{"type": "order", "order_id": "{order.order_id}", "tip": obj("enabled", false)}, map[string]string{"checkout_session_id": "data.checkout_session_id"})
+	session := step("session", "createCheckoutSession", map[string]any{"type": "order", "order_id": "{order.order_id}", "surface": "headless", "tip": obj("enabled", false)}, map[string]string{"checkout_session_id": "data.checkout_session_id"})
 	session.Secrets = map[string]string{"checkout_auth_token": "data.checkout_auth_token"}
 	checkoutPay := pay
 	checkoutPay.Credential = "{session.checkout_auth_token}"

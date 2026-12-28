@@ -305,6 +305,7 @@ func (a *App) exchangeWorkloadToken(ctx context.Context, c federationConfig) (fe
 	}
 	for attempt := 1; ; attempt++ {
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, c.Base+"/v1/oauth/token", strings.NewReader(form.Encode()))
+		req.GetBody = nil // Only explicit attempts may resend a write.
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("Accept", "application/json")
 		req.Header.Set("User-Agent", "flintpay-cli/"+a.Info.Version)

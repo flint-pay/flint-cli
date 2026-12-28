@@ -469,6 +469,10 @@ func (a *App) printCommandHelp(cmd *Command) {
 		fmt.Fprintln(a.Stdout, "Credential: an API key is optional. Without a credential, supply the license key, product IDs and --live. The first product ID selects the environment.")
 	}
 	switch cmd.OperationID {
+	case "payOrder":
+		fmt.Fprintln(a.Stdout, `A declined payment is a successful request and exits 0. Save --output json to result.json and check the order with jq -e '.data.order.payment_status == "paid"' result.json.`)
+	case "confirmPaymentIntent", "capturePaymentIntent":
+		fmt.Fprintln(a.Stdout, `A declined payment can be a successful request and exit 0. Check data.status in --output json. For an order, run flint orders get ORDER_ID --output json | jq -e '.data.payment_status == "paid"'.`)
 	case "listSandboxes":
 		fmt.Fprintln(a.Stdout, "Use a live credential and pass --live to list sandboxes.")
 	case "refreshCustomerSession":

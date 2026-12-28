@@ -52,7 +52,7 @@ func signupKeyRequestValid(t *testing.T, w http.ResponseWriter, r *http.Request)
 		fmt.Fprint(w, `{"error":{"code":"INVALID_REQUEST","message":"name is required","param":"name"}}`)
 		return false
 	}
-	if fields["name"] != "Flint CLI" || fields["access"] != "full" {
+	if fields["name"] != "Flint CLI" || fields["access"] != "full" || fields["sandbox_id"] == nil {
 		t.Errorf("unexpected signup key body: %#v", fields)
 		w.WriteHeader(http.StatusBadRequest)
 		return false
@@ -76,7 +76,7 @@ func signupFlowSuccess(t *testing.T, w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"data":{"onboarding_session_token":"synthetic-session"}}`)
 	case "/v1/onboarding/state":
 		fmt.Fprint(w, `{"data":{"can_issue_api_key":true,"default_sandbox_id":"test_new"}}`)
-	case "/v1/sandboxes/test_new/api-keys":
+	case "/v1/api-keys":
 		if !signupKeyRequestValid(t, w, r) {
 			return
 		}
@@ -86,13 +86,28 @@ func signupFlowSuccess(t *testing.T, w http.ResponseWriter, r *http.Request) {
 	case "/v1/payment-intents":
 		fmt.Fprint(w, `{"data":[]}`)
 	default:
-		t.Fatalf("unexpected request: %s", r.URL.Path)
+		w.WriteHeader(http.StatusNotFound)
+		fmt.Fprint(w, refusal("ROUTE_NOT_FOUND", "unknown", "none"))
 	}
 }
 
-func signupFlowReject(w http.ResponseWriter, code, message string) {
-	w.WriteHeader(http.StatusUnauthorized)
-	fmt.Fprintf(w, `{"error":{"type":"authentication_error","code":%q,"message":%q}}`, code, message)
+func signupFlowReject(w http.ResponseWriter, param string) {
+	status, code, kind := 400, "INVALID_REQUEST", "invalid_request_error"
+	detail := map[string]any{"code": "INVALID_VALUE", "param": param}
+	message := "The verification token or code is invalid. Check the code and retry, or call POST /v1/onboarding/start to send a new code."
+	switch param {
+	case "verification_token":
+		message = "The verification token is invalid or expired. Call POST /v1/onboarding/start to send a new code."
+	case "verification_attempts":
+		status, code, kind, param = 409, "LIMIT_REACHED", "conflict_error", "verification_token"
+		detail = map[string]any{"code": code, "param": param, "reason": "verification_attempts"}
+		message = "Too many incorrect codes for this verification token. Call POST /v1/onboarding/start to send a new code."
+	}
+	detail["message"] = message
+	apiError := fixtureRefusal(code, "unknown", "none")
+	apiError["type"], apiError["message"], apiError["param"], apiError["details"] = kind, message, param, []any{detail}
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{"error": apiError})
 }
 
 func TestSignupFlowTwoPhase(t *testing.T) {
@@ -149,7 +164,7 @@ func TestSignupFlowTwoPhase(t *testing.T) {
 			if exit := resumed.Run([]string{"signup", "--verification-code", "123456", "--no-input", "--output", output}); exit != ExitOK {
 				t.Fatalf("finish exit=%d out=%s stderr=%s", exit, out, stderr)
 			}
-			if !reflect.DeepEqual(paths, []string{"/v1/onboarding/start", "/v1/onboarding/verify-email", "/v1/onboarding/state", "/v1/sandboxes/test_new/api-keys"}) {
+			if !reflect.DeepEqual(paths, []string{"/v1/onboarding/start", "/v1/onboarding/verify-email", "/v1/onboarding/state", "/v1/api-keys"}) {
 				t.Fatalf("paths = %v", paths)
 			}
 			cfg, err = app.loadConfig()
@@ -230,15 +245,16 @@ func TestSignupFlowInteractiveRetries(t *testing.T) {
 				if r.URL.Path == "/v1/onboarding/verify-email" {
 					verifies++
 					if scenario == "unrelated error" {
-						signupFlowReject(w, "ACCOUNT_BLOCKED", "Contact support.")
+						w.WriteHeader(409)
+						fmt.Fprint(w, refusal("ACTION_NOT_ALLOWED", "unknown", "none"))
 						return
 					}
 					if strings.HasPrefix(scenario, "expired") && verifies == 1 {
-						signupFlowReject(w, "VERIFICATION_EXPIRED", "The verification code has expired.")
+						signupFlowReject(w, "verification_token")
 						return
 					}
 					if scenario == "five wrong" || ((scenario == "correct second" || scenario == "flag wrong") && verifies == 1) {
-						signupFlowReject(w, "INVALID_VERIFICATION", "The verification token or code is invalid.")
+						signupFlowReject(w, "verification_code")
 						return
 					}
 				}
@@ -282,11 +298,11 @@ func TestSignupFlowResumeErrors(t *testing.T) {
 				calls++
 				switch scenario {
 				case "server expired":
-					signupFlowReject(w, "VERIFICATION_EXPIRED", "Verification code expired.")
+					signupFlowReject(w, "verification_token")
 				case "server exhausted":
-					signupFlowReject(w, "VERIFICATION_ATTEMPTS_EXCEEDED", "Too many incorrect codes.")
+					signupFlowReject(w, "verification_attempts")
 				case "wrong":
-					signupFlowReject(w, "INVALID_VERIFICATION", "Incorrect verification code.")
+					signupFlowReject(w, "verification_code")
 				default:
 					t.Fatal("resume made an unexpected request")
 				}
@@ -322,6 +338,9 @@ func TestSignupFlowResumeErrors(t *testing.T) {
 				t.Fatalf("missing restart guidance: %s", out)
 			}
 			if wantCalls == 1 {
+				if exit != ExitUnknown || !strings.Contains(out.String(), `"unanswered":false`) || strings.Contains(out.String(), "111111") {
+					t.Fatal(out)
+				}
 				cfg, err := app.loadConfig()
 				if err != nil {
 					t.Fatal(err)
@@ -344,7 +363,10 @@ func TestSignupFlowExistingAccount(t *testing.T) {
 					calls++
 					if r.URL.Path == "/v1/onboarding/"+endpoint {
 						w.WriteHeader(http.StatusConflict)
-						fmt.Fprint(w, `{"error":{"type":"conflict_error","code":"ACCOUNT_EXISTS","message":"This email already has an account. Run flint login.","remediation":{"next_actions":[{"reason_message":"retry signup"}]}}}`)
+						apiError := fixtureRefusal("ALREADY_EXISTS", "unknown", "none")
+						apiError["message"] = "This email already has a Flint account. Run flint login to sign in."
+						apiError["remediation"].(map[string]any)["next_actions"] = []any{map[string]any{"reason_message": "retry signup"}}
+						_ = json.NewEncoder(w).Encode(map[string]any{"error": apiError})
 						return
 					}
 					signupFlowSuccess(t, w, r)
@@ -357,7 +379,7 @@ func TestSignupFlowExistingAccount(t *testing.T) {
 					wantCalls = 2
 				}
 				text := out.String() + stderr.String()
-				if exit == ExitOK || calls != wantCalls || !strings.Contains(text, "This email already has an account. Run flint login.") || strings.Contains(text, "retry signup") {
+				if exit != ExitUnknown || calls != wantCalls || !strings.Contains(text, "This email already has a Flint account. Run flint login to sign in.") || strings.Contains(text, "retry signup") {
 					t.Fatalf("existing account exit=%d calls=%d output=%s", exit, calls, text)
 				}
 			})
@@ -429,7 +451,7 @@ func TestSignupFlowAttemptBudgetAcrossRuns(t *testing.T) {
 			t.Fatalf("unexpected request: %s", r.URL.Path)
 		}
 		verifies++
-		signupFlowReject(w, "INVALID_VERIFICATION", "Incorrect verification code.")
+		signupFlowReject(w, "verification_code")
 	})
 	if exit := app.Run(append(append([]string{}, signupFlowStartArgs...), "--no-input", "--output", "json")); exit != ExitOK {
 		t.Fatalf("start exit=%d output=%s", exit, out)
@@ -439,7 +461,7 @@ func TestSignupFlowAttemptBudgetAcrossRuns(t *testing.T) {
 		if exit := app.Run([]string{"signup", "--verification-code", "111111", "--no-input", "--output", "json"}); exit == ExitOK {
 			t.Fatalf("incorrect code succeeded on attempt %d", i)
 		}
-		if i >= 5 && !strings.Contains(out.String(), "VERIFICATION_ATTEMPTS_EXCEEDED") {
+		if i >= 5 && !strings.Contains(out.String(), "All 5 verification attempts") {
 			t.Fatalf("attempt limit missing: %s", out)
 		}
 	}
@@ -614,7 +636,7 @@ func TestSignupMerchantProfileSurvivesResume(t *testing.T) {
 					states++
 					if states == 1 {
 						w.WriteHeader(http.StatusServiceUnavailable)
-						fmt.Fprint(w, `{"error":{"code":"SERVICE_UNAVAILABLE","message":"Try again."}}`)
+						fmt.Fprint(w, refusal("SERVICE_UNAVAILABLE", "not_applied", "none"))
 						return
 					}
 					signupFlowSuccess(t, w, r)

@@ -63,6 +63,7 @@ func (a *App) writeError(err *CLIError, opts Options) {
 		if err.HTTPStatus != 0 {
 			e["http_status"] = err.HTTPStatus
 		}
+		e["outcome"], e["unanswered"] = err.outcome(), err.unanswered
 		e["retryable"] = errorRetryable(err)
 		if err.RetryAfterMs != nil {
 			e["retry_after_ms"] = *err.RetryAfterMs
@@ -101,21 +102,41 @@ func (a *App) writeError(err *CLIError, opts Options) {
 			if normalized, e := normalizeOutput(body); e == nil {
 				display, _ = maskResponse("", normalized, true)
 			} else {
-				display = map[string]any{"error": map[string]any{"code": "OUTPUT_ENCODING_FAILED"}}
+				display = map[string]any{"error": map[string]any{"code": "OUTPUT_ENCODING_FAILED", "outcome": err.outcome(), "unanswered": err.unanswered}}
 			}
 		}
 		_ = writeJSON(writer, display)
 		return
 	}
-	fmt.Fprintln(a.Stderr, redactText(err.Message))
+	message := err.Message
+	// Keep an answered refusal and Flint's advice together, before the
+	// CLI's explanation of why the write may still have taken effect.
+	stepsFirst := false
+	if err.ExitCode == ExitUnknown && !err.unanswered {
+		steps, _ := mcpObject(mcpObject(err.Details)["remediation"])["next_steps"].(string)
+		if refusal, _ := err.apiError["message"].(string); refusal != "" && steps != "" {
+			if before, after, ok := strings.Cut(message, refusal); ok {
+				message = before + refusal + "\nNext: " + terminalSafe(steps) + "\n" + strings.TrimSpace(after)
+				stepsFirst = true
+			}
+		}
+	}
+	fmt.Fprintln(a.Stderr, redactText(message))
 	if err.RequestID != "" {
 		fmt.Fprintf(a.Stderr, "Request ID: %s\n", redactText(err.RequestID))
 	}
 	if details, ok := err.Details.(map[string]any); ok {
-		if err.idempotencyKey != "" && details["outcome"] != "unknown" {
-			fmt.Fprintln(a.Stderr, "Idempotency key: "+terminalSafe(redactText(err.idempotencyKey)))
+		if err.idempotencyKey != "" {
+			label := "Idempotency key: "
+			if details["upload"] != nil {
+				label = "Batch key sent: "
+			}
+			fmt.Fprintln(a.Stderr, label+terminalSafe(redactText(err.idempotencyKey)))
 		}
-		if remediation, ok := details["remediation"].(map[string]any); ok {
+		if err.retryCommand != "" {
+			fmt.Fprintln(a.Stderr, "Same request: "+err.retryCommand)
+		}
+		if remediation, ok := details["remediation"].(map[string]any); ok && !stepsFirst {
 			renderRemediation(a.Stderr, remediation)
 		}
 		if nested, ok := details["details"].(map[string]any); ok {
@@ -335,7 +356,9 @@ func appliedOutputError(e *CLIError, cmd *Command, value any, opts Options) *CLI
 	default:
 		message += e.Message
 	}
-	details := map[string]any{}
+	// The two error outcomes have no "applied" value. Never tell a
+	// script that it is safe to replace a write that already succeeded.
+	details := map[string]any{"request_succeeded": true}
 	if id := secretResourceID(cmd, value); id != "" && id != mcpRedacted {
 		details["resource_id"] = id
 		message += " Resource ID: " + terminalSafe(id)
@@ -349,7 +372,7 @@ func appliedOutputError(e *CLIError, cmd *Command, value any, opts Options) *CLI
 	}
 	retryable := false
 	return &CLIError{
-		Type: errorTypeConfiguration, ExitCode: ExitAuth, Code: e.Code, Param: e.Param,
+		Type: errorTypeConfiguration, ExitCode: ExitUnknown, Code: e.Code, Param: e.Param,
 		Message: message, Details: details, Cause: e, requestSent: true,
 		idempotencyKey: opts.IdempotencyKey, retryable: &retryable,
 	}

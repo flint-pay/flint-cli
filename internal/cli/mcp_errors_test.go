@@ -19,7 +19,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 )
 
 func TestMCPErrorsRawAPIObjectIsImmutable(t *testing.T) {
@@ -138,12 +137,12 @@ func TestMCPErrorsWriteOutcomeRequiresTargetDispatch(t *testing.T) {
 			}
 			envelope := mcpErrorJSON(t, app.mcpCommandError(cmd, args, opts, outcome, mcpPolicy{allowDestructive: true}, ""))
 			if scenario == "target unavailable" {
-				if writes.Load() == 0 || !outcome.cliError.requestSent || lookupPathValue(envelope, "cli.outcome") != "unknown" || lookupPathValue(envelope, "cli.idempotency_key") != "dispatch-key" {
+				if lookupPathValue(envelope, "error.details.0.retry_command") != nil || writes.Load() == 0 || !outcome.cliError.requestSent || lookupPathValue(envelope, "cli.outcome") != "unknown" || lookupPathValue(envelope, "cli.idempotency_key") != "dispatch-key" || lookupPathValue(envelope, "cli.unanswered") != true || !strings.Contains(fmt.Sprint(lookupPathValue(envelope, "cli.retry_command")), "dispatch-key") {
 					t.Fatalf("target write lost dispatch facts: writes=%d result=%#v", writes.Load(), envelope)
 				}
 				return
 			}
-			if writes.Load() != 0 || outcome.cliError.requestSent || lookupPathValue(envelope, "cli.outcome") != nil || lookupPathValue(envelope, "cli.idempotency_key") != nil {
+			if writes.Load() != 0 || outcome.cliError.requestSent || lookupPathValue(envelope, "cli.outcome") != "not_applied" || lookupPathValue(envelope, "cli.unanswered") != false || lookupPathValue(envelope, "cli.idempotency_key") != nil {
 				t.Fatalf("auth failure acquired write facts: writes=%d result=%#v", writes.Load(), envelope)
 			}
 			if scenario == "target dial failure" && dialAttempts.Load() == 0 {
@@ -191,8 +190,8 @@ func TestMCPErrorsUnknownOutcomeRetainsAPIObject(t *testing.T) {
 		t.Run(tc.code, func(t *testing.T) {
 			raw := map[string]any{"type": "unavailable_error", "code": tc.code, "message": "The write has no definite result.", "error_source": "flint", "details": []any{map[string]any{"reason": "outcome_unknown"}}, "remediation": map[string]any{"retry": tc.retry, "next_steps": "Keep the API remedy."}}
 			e := apiErrorFromResponse(&apiResponse{Status: tc.status, Headers: http.Header{}, Value: map[string]any{"error": raw}})
-			history := requestHistory{sent: true, started: time.Now(), attempts: []*requestAttempt{{HTTPStatus: tc.status, ErrorCode: tc.code}}, uncertain: e}
-			resultError := history.finalError(context.Background(), e, "POST", "/v1/refunds", "unknown-key")
+			history := requestHistory{sent: true, writeOutcome: writeOutcome{true, true}, attempts: []*requestAttempt{{HTTPStatus: tc.status, ErrorCode: tc.code}}}
+			resultError := history.finalError(context.Background(), e, "POST", "/v1/refunds", "unknown-key", nil)
 			resultError.requestSent = true
 			withIdempotencyRetryContext(resultError, "unknown-key")
 			cmd, _ := NewRegistry().ByName("refunds.create")
@@ -238,8 +237,8 @@ func TestMCPErrorsClassNoneWriteReportsUnknownOutcome(t *testing.T) {
 	if writes.Load() != 1 || outcome.cliError == nil || !outcome.cliError.requestSent {
 		t.Fatalf("write did not dispatch: writes=%d outcome=%#v", writes.Load(), outcome)
 	}
-	if mcpErrorFact(outcome.cliError.Details, "outcome") != nil {
-		t.Fatal("fixture unexpectedly acquired keyed history outcome")
+	if outcome.cliError.ExitCode != ExitUnknown || !outcome.cliError.unanswered {
+		t.Fatal("an incomplete error cannot settle a keyless write")
 	}
 	envelope := mcpErrorJSON(t, app.mcpCommandError(cmd, args, defaultOptions(), outcome, mcpPolicy{}, ""))
 	if lookupPathValue(envelope, "cli.outcome") != "unknown" || lookupPathValue(envelope, "cli.idempotency_key") != nil {

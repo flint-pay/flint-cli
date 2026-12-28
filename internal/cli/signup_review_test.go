@@ -25,7 +25,7 @@ func TestSignupReviewFifthSuccessResumesSession(t *testing.T) {
 			if r.URL.Path == "/v1/onboarding/verify-email" {
 				verifies++
 				if verifies < 5 {
-					signupFlowReject(w, "INVALID_VERIFICATION", "Incorrect verification code.")
+					signupFlowReject(w, "verification_code")
 					return
 				}
 				fmt.Fprint(w, `{"data":{"onboarding_session_token":"synthetic-session","onboarding_session_expires_at":"2099-02-01T00:00:00Z"}}`)
@@ -61,6 +61,32 @@ func TestSignupReviewFifthSuccessResumesSession(t *testing.T) {
 	}
 }
 
+func TestSignupWrongCodeCanBeCorrectedAcrossRuns(t *testing.T) {
+	var firstKey string
+	app, out, _ := signupFlowApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/onboarding/verify-email" {
+			key := r.Header.Get("Idempotency-Key")
+			if key == "" || key == firstKey {
+				t.Fatal("expected a fresh key for each code")
+			}
+			if firstKey == "" {
+				firstKey = key
+				signupFlowReject(w, "verification_code")
+				return
+			}
+		}
+		signupFlowSuccess(t, w, r)
+	})
+	args := append(append([]string{}, signupFlowStartArgs...), "--no-input", "--verification-code", "111111", "--output", "json")
+	if exit := app.Run(args); exit != ExitUnknown || strings.Contains(out.String(), "111111") {
+		t.Fatal(exit, out)
+	}
+	out.Reset()
+	if exit := app.Run([]string{"signup", "--verification-code", "123456", "--no-input", "--output", "json"}); exit != ExitOK || signupTestLoadPending(t, app) != nil {
+		t.Fatal(exit, out)
+	}
+}
+
 func TestSignupReviewGenericValidationCanBeCorrected(t *testing.T) {
 	var codes, keys []string
 	app, out, _ := signupFlowApp(t, func(w http.ResponseWriter, r *http.Request) {
@@ -73,7 +99,7 @@ func TestSignupReviewGenericValidationCanBeCorrected(t *testing.T) {
 			keys = append(keys, r.Header.Get("Idempotency-Key"))
 			if len(codes) == 1 {
 				w.WriteHeader(http.StatusBadRequest)
-				fmt.Fprint(w, `{"error":{"code":"INVALID_REQUEST","message":"Validation failed."}}`)
+				fmt.Fprint(w, refusal("INVALID_REQUEST", "unknown", "none"))
 				return
 			}
 			fmt.Fprint(w, `{"data":{"onboarding_session_token":"synthetic-session"}}`)
@@ -82,7 +108,7 @@ func TestSignupReviewGenericValidationCanBeCorrected(t *testing.T) {
 		signupFlowSuccess(t, w, r)
 	})
 	app.Run(append(append([]string{}, signupFlowStartArgs...), "--no-input", "--output", "json"))
-	if exit := app.Run([]string{"signup", "--verification-code", "malformed", "--no-input", "--output", "json"}); exit != ExitAPI {
+	if exit := app.Run([]string{"signup", "--verification-code", "malformed", "--no-input", "--output", "json"}); exit != ExitUnknown {
 		t.Fatalf("validation=%d %s", exit, out)
 	}
 	pending := signupTestLoadPending(t, app)

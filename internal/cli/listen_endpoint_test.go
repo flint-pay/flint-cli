@@ -106,7 +106,7 @@ func TestListenManagedEndpointCreateReuseAndPagination(t *testing.T) { // AC 1, 
 	}
 }
 func TestListenManagedEndpointRepair(t *testing.T) { // AC 3
-	for _, drift := range []string{"inactive", "hmac only", "narrowed", "version conflict"} {
+	for _, drift := range []string{"inactive", "hmac only", "narrowed", "VERSION_CONFLICT", "CONCURRENT_MODIFICATION"} {
 		t.Run(drift, func(t *testing.T) {
 			endpoint := fixtureListenEndpoint("whep_managed")
 			endpoint.SigningMethods = []string{"hmac", "jwt"}
@@ -117,10 +117,12 @@ func TestListenManagedEndpointRepair(t *testing.T) { // AC 3
 				endpoint.SigningMethods = []string{"hmac"}
 			case "narrowed":
 				endpoint.EnabledEvents = []string{"customer.created"}
-			case "version conflict":
+			case "VERSION_CONFLICT", "CONCURRENT_MODIFICATION":
 				endpoint.Status = "inactive"
 			}
 			patches, signs := 0, 0
+			var lastKey string
+			conflict := drift == "VERSION_CONFLICT" || drift == "CONCURRENT_MODIFICATION"
 			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch {
 				case r.URL.Path == "/v1/auth-context":
@@ -134,10 +136,15 @@ func TestListenManagedEndpointRepair(t *testing.T) { // AC 3
 					if body["expected_version"] != float64(endpoint.Version) || body["status"] != "active" || !reflect.DeepEqual(body["enabled_events"], []any{"*"}) || !reflect.DeepEqual(body["signing_methods"], []any{"hmac", "jwt"}) {
 						t.Errorf("patch=%v endpoint=%v", body, endpoint)
 					}
-					if drift == "version conflict" && patches == 1 {
+					key := r.Header.Get("Idempotency-Key")
+					if key == "" || key == lastKey {
+						t.Error("endpoint repair must use a fresh key")
+					}
+					lastKey = key
+					if conflict && patches == 1 {
 						endpoint.Version++
 						w.WriteHeader(409)
-						fmt.Fprint(w, `{"error":{"code":"CONCURRENT_MODIFICATION"}}`)
+						fmt.Fprint(w, refusal(drift, "unknown", "after_refresh"))
 						return
 					}
 					endpoint.Status = "active"
@@ -164,7 +171,7 @@ func TestListenManagedEndpointRepair(t *testing.T) { // AC 3
 				t.Fatalf("exit=%d %s", code, out)
 			}
 			want := 1
-			if drift == "version conflict" {
+			if conflict {
 				want = 2
 			}
 			if patches != want || signs != 1 {
@@ -285,7 +292,7 @@ func TestListenSubscriptionFilters(t *testing.T) { // AC 5-8, 11
 	}
 }
 func TestListenSigningSkipsAndDrift(t *testing.T) { // AC 9, 10; full failure table
-	for _, scenario := range []string{"configuration_required", "payload_expired", "unknown", "event_not_found", "inactive", "hmac", "deleted", "forbidden", "concurrent"} {
+	for _, scenario := range []string{"configuration_required", "payload_expired", "unknown", "event_not_found", "endpoint_not_found", "inactive", "hmac", "deleted", "forbidden", "concurrent"} {
 		t.Run(scenario, func(t *testing.T) {
 			gets, signs := 0, 0
 			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -313,6 +320,8 @@ func TestListenSigningSkipsAndDrift(t *testing.T) { // AC 9, 10; full failure ta
 					if signs == 1 {
 						status, code, param, reason := 409, "ACTION_NOT_ALLOWED", "", scenario
 						switch scenario {
+						case "endpoint_not_found":
+							status, code, param = 404, "RESOURCE_NOT_FOUND", "webhook_endpoint_id"
 						case "event_not_found":
 							status, code, param = 404, "RESOURCE_NOT_FOUND", "webhook_event_id"
 						case "forbidden":
@@ -321,7 +330,10 @@ func TestListenSigningSkipsAndDrift(t *testing.T) { // AC 9, 10; full failure ta
 							code = "CONCURRENT_MODIFICATION"
 						}
 						w.WriteHeader(status)
-						_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": code, "param": param, "message": "Bearer DO_NOT_PRINT", "details": []any{map[string]any{"reason": reason, "body": "PRIVATE_SIGNED_BODY", "headers": map[string]any{"Authorization": "SECRET_JWT"}}}}})
+						apiError := fixtureRefusal(code, "unknown", "none")
+						apiError["param"], apiError["message"] = param, "Bearer DO_NOT_PRINT"
+						apiError["details"] = []any{map[string]any{"reason": reason, "body": "PRIVATE_SIGNED_BODY", "headers": map[string]any{"Authorization": "SECRET_JWT"}}}
+						_ = json.NewEncoder(w).Encode(map[string]any{"error": apiError})
 						return
 					}
 					mockListenDelivery(w, r)
@@ -336,14 +348,18 @@ func TestListenSigningSkipsAndDrift(t *testing.T) { // AC 9, 10; full failure ta
 			defer api.Close()
 			app, out, errOut := testApp(t, api.URL)
 			mockLocalListen(app)
-			code := app.Run([]string{"listen", "--forward-to", "http://localhost/hook", "--webhook-endpoint-id", "whep_fixture", "--max-events", "1", "--output", "ndjson"})
+			limit := "1"
+			if scenario == "forbidden" {
+				limit = "2"
+			}
+			code := app.Run([]string{"listen", "--forward-to", "http://localhost/hook", "--webhook-endpoint-id", "whep_fixture", "--max-events", limit, "--output", "ndjson"})
 			checkpoint := findListenRecord(t, out.String(), "checkpoint")
-			if scenario == "inactive" || scenario == "hmac" || scenario == "deleted" {
+			if scenario == "inactive" || scenario == "hmac" || scenario == "deleted" || scenario == "endpoint_not_found" {
 				if code != ExitAPI || checkpoint["cursor"] != "whev_before" || !strings.Contains(out.String(), "WEBHOOK_ENDPOINT_NOT_USABLE") || !strings.Contains(out.String(), "Resume with --cursor whev_before.") {
 					t.Fatalf("exit=%d %s", code, out)
 				}
 			} else if scenario == "forbidden" {
-				if code != 0 || checkpoint["withheld"] != float64(1) {
+				if code != 0 || signs != 2 || checkpoint["forwarded"] != float64(1) || checkpoint["cursor"] != "whev_second" || checkpoint["withheld"] != float64(1) {
 					t.Fatal(out.String())
 				}
 			} else {

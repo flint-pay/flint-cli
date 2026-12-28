@@ -35,7 +35,7 @@ func TestSignupNewServerOutputExcludesSessionBearer(t *testing.T) {
 					signupVerifiedSandboxResponse(w)
 					return
 				}
-				if r.URL.Path == "/v1/sandboxes/test_new/api-keys" && r.Header.Get("Authorization") != "Bearer "+signupSessionOutputSentinel {
+				if r.URL.Path == "/v1/api-keys" && r.Header.Get("Authorization") != "Bearer "+signupSessionOutputSentinel {
 					t.Error("signup did not retain its private bearer")
 				}
 				signupFlowSuccess(t, w, r)
@@ -72,14 +72,14 @@ func TestSignupNewServerFailedMintResumesWithoutVerification(t *testing.T) {
 		case "/v1/onboarding/state":
 			states++
 			fmt.Fprint(w, `{"data":{"default_sandbox_id":"test_new","status":"complete"}}`)
-		case "/v1/sandboxes/test_new/api-keys":
+		case "/v1/api-keys":
 			mints++
 			if r.Header.Get("Authorization") != "Bearer "+signupSessionOutputSentinel {
 				t.Error("resume lost private bearer")
 			}
 			if mints == 1 {
 				w.WriteHeader(http.StatusForbidden)
-				fmt.Fprint(w, `{"error":{"code":"FORBIDDEN","message":"temporarily refused"}}`)
+				fmt.Fprint(w, refusal("FORBIDDEN", "unknown", "none"))
 				return
 			}
 			signupFlowSuccess(t, w, r)

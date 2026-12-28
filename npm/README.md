@@ -100,7 +100,17 @@ This streams your sandbox's events to a local server with a real signature, so y
 
 For bounded commands, `--output json` prints one JSON envelope on stdout and disables terminal input prompts. `flint auth login` still requires approval on the website; `FLINT_NO_INPUT=1` suppresses opening the browser automatically while allowing website approval and polling. Use `FLINT_API_KEY` for unattended automation. Streaming commands emit newline-delimited JSON instead. `flint listen --output json` writes one listener, webhook event, delivery result, or checkpoint object per line; use `--max-events` or `--for` to bound it. Diagnostics and progress go to stderr, so stdout stays a clean data stream.
 
-Exit codes are stable: `0` success, `1` API error, `2` usage error, `3` auth or config, `4` confirmation required, `5` network, `6` `--wait-for` timed out, `70` internal error, including a missing or unsupported platform binary.
+| Exit | Meaning |
+| --- | --- |
+| 0 | The request succeeded. A payment can still be declined. |
+| 1 | API refusal, invalid response, or webhook delivery error |
+| 2 | Invalid command, arguments, or input |
+| 3 | Authentication, permissions, or configuration error |
+| 4 | Confirmation required |
+| 5 | Network failure, timeout, or cancellation with no write applied |
+| 6 | Wait condition or expected event count unmet |
+| 7 | A write may have taken effect. Check before retrying. |
+| 70 | Internal CLI error, including a missing or unsupported platform binary |
 
 In CI, pass the key through `FLINT_API_KEY` instead of the keychain, and set `FLINT_OUTPUT=json` and `FLINT_NO_INPUT=1` to make every command non-interactive.
 

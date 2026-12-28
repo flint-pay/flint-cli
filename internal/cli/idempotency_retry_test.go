@@ -138,16 +138,18 @@ func TestRetrySignalsAndReplaySafety(t *testing.T) {
 			body   string
 			retry  bool
 		}{
-			{"in_progress", 409, `{"error":{"code":"IDEMPOTENCY_KEY_IN_PROGRESS","remediation":{"retry":"same_request"}}}`, true},
-			{"rate_limit", 429, `{"error":{"code":"RATE_LIMIT_EXCEEDED","remediation":{"retry":"same_request"}}}`, true},
-			{"internal", 500, `{"error":{"code":"INTERNAL_ERROR","remediation":{"retry":"same_request"}}}`, true},
-			{"unavailable", 503, `{"error":{"code":"PAYMENT_OPTION_UNAVAILABLE","details":[{"reason":"platform_funding_unavailable"}],"remediation":{"retry":"same_request"}}}`, true},
-			{"caller_action", 429, `{"error":{"code":"RATE_LIMIT_EXCEEDED","remediation":{"retry":"none"}}}`, false},
-			{"uncertain", 500, `{"error":{"code":"IDEMPOTENCY_RECOVERY_REQUIRED","remediation":{"retry":"none"}}}`, false},
-			{"refresh", 409, `{"error":{"code":"VERSION_CONFLICT","remediation":{"retry":"after_refresh"}}}`, false},
-			{"refresh_503", 503, `{"error":{"code":"TEST","remediation":{"retry":"after_refresh"}}}`, false},
-			{"missing_signal", 503, `{"error":{"code":"TEST"}}`, false},
-			{"invalid_signal", 503, `{"error":{"remediation":{"retry":true}}}`, false},
+			{"in_progress", 409, refusal("IDEMPOTENCY_KEY_IN_PROGRESS", "unknown", "same_request"), true},
+			{"rate_limit", 429, refusal("RATE_LIMIT_EXCEEDED", "unknown", "same_request"), true},
+			{"internal", 500, refusal("INTERNAL_ERROR", "unknown", "same_request"), true},
+			{"unavailable", 503, refusal("PAYMENT_OPTION_UNAVAILABLE", "unknown", "same_request"), true},
+			{"caller_action", 429, refusal("RATE_LIMIT_EXCEEDED", "unknown", "none"), false},
+			{"uncertain", 500, refusal("IDEMPOTENCY_RECOVERY_REQUIRED", "unknown", "none"), false},
+			{"refresh", 409, refusal("VERSION_CONFLICT", "unknown", "after_refresh"), false},
+			{"future_signal", 503, refusal("TEST", "unknown", "future"), false},
+			{"refresh_503", 503, refusal("TEST", "unknown", "after_refresh"), false},
+			{"proxy error", 502, `{"error":{"code":"GATEWAY","remediation":{"retry":"none"}}}`, true},
+			{"missing_signal", 503, `{"error":{"code":"TEST"}}`, true},
+			{"invalid_signal", 503, `{"error":{"remediation":{"retry":true}}}`, true},
 			{"proxy429", 429, `<html>busy</html>`, true}, {"proxy500", 500, `{}`, true},
 			{"proxy502", 502, `bad gateway`, true}, {"proxy503", 503, ``, true}, {"proxy504", 504, `null`, true},
 			{"proxy501", 501, `not implemented`, false}, {"validation", 400, `{"error":{"remediation":{"retry":"none"}}}`, false},
@@ -172,7 +174,7 @@ func TestRetrySignalsAndReplaySafety(t *testing.T) {
 						wantAttempts = 3
 					}
 					wantRetryable := wantRetry
-					if methodKey.method == "POST" && methodKey.key != "" && (tc.status >= 500 || tc.name == "in_progress") {
+					if methodKey.method == "POST" {
 						wantRetryable = false // Exhausted writes require recovery first.
 					}
 					if err == nil || attempts != wantAttempts || errorRetryable(err) != wantRetryable {
@@ -285,7 +287,7 @@ func TestResponseReadFailurePreservesRetryAfterBeyondDeadline(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 		defer cancel()
 		_, err := app.doRequest(ctx, "https://api.example.com", "", http.MethodGet, "/v1/test", nil, "", false)
-		if err == nil || err.Code != "CLIENT_TIMEOUT" || err.HTTPStatus != 429 || !errors.Is(err.Cause, io.ErrUnexpectedEOF) || err.RetryAfterMs == nil || *err.RetryAfterMs != 120000 || attempts != 1 || time.Since(started) != 0 {
+		if err == nil || err.Code != "RESPONSE_READ_FAILED" || err.HTTPStatus != 429 || !errors.Is(err.Cause, io.ErrUnexpectedEOF) || err.RetryAfterMs == nil || *err.RetryAfterMs != 120000 || attempts != 1 || time.Since(started) != 0 {
 			t.Fatalf("attempts=%d elapsed=%s error=%+v", attempts, time.Since(started), err)
 		}
 		opts := defaultOptions()

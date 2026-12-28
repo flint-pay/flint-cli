@@ -69,7 +69,7 @@ func TestArrayEditsMergeNoopAndConflict(t *testing.T) {
 				last = body.Events
 				if patches <= tc.conflicts {
 					w.WriteHeader(409)
-					fmt.Fprint(w, `{"error":{"code":"VERSION_CONFLICT","message":"Changed"}}`)
+					fmt.Fprint(w, refusal("VERSION_CONFLICT", "unknown", "after_refresh"))
 					return
 				}
 				fmt.Fprint(w, `{"data":{"webhook_endpoint_id":"whep_test","version":5}}`)
@@ -104,13 +104,13 @@ func TestArrayEditsStopAfterSecondConflict(t *testing.T) {
 		}
 		patches++
 		w.WriteHeader(409)
-		fmt.Fprint(w, `{"error":{"code":"VERSION_CONFLICT","message":"Changed"}}`)
+		fmt.Fprint(w, refusal("VERSION_CONFLICT", "unknown", "after_refresh"))
 	}))
 	defer server.Close()
 	app, out, _ := testApp(t, server.URL)
 	exit, result := runJSON(t, app, out, "webhook-endpoints", "update", "whep_test", "--add-enabled-events", "refund.succeeded")
 	code, _ := lookupPath(result, "error.code")
-	if exit != ExitAPI || code != "VERSION_CONFLICT" || gets != 2 || patches != 2 {
+	if exit != ExitUnknown || code != "VERSION_CONFLICT" || gets != 2 || patches != 2 {
 		t.Fatal(exit, result, gets, patches)
 	}
 }

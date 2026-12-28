@@ -391,6 +391,11 @@ func validateOptions(cmd *Command, o *Options, help bool) *CLIError {
 		return usageError("UNSUPPORTED_FLAG", "--dry-run applies only to mutations.", "dry-run")
 	}
 	if used("idempotency-key") && !cmd.Mutation && !rawMutation {
+		for _, arg := range cmd.Arguments {
+			if arg.Query == "idempotency_key" {
+				return usageError("UNSUPPORTED_FLAG", "Use "+arg.Flag+" to list results for an idempotency key. --idempotency-key applies only to mutations.", "idempotency-key")
+			}
+		}
 		return usageError("UNSUPPORTED_FLAG", "--idempotency-key applies only to mutations.", "idempotency-key")
 	}
 	if used("preview") && !(effective.Mutation && effective.Destructive) {

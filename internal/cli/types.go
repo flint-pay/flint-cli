@@ -17,6 +17,7 @@ const (
 	ExitConfirmation = 4
 	ExitNetwork      = 5
 	ExitWait         = 6
+	ExitUnknown      = 7
 	ExitSoftware     = 70
 )
 
@@ -202,6 +203,8 @@ type App struct {
 type CLIError struct {
 	apiError       map[string]any // Immutable decoded API error, separate from terminal diagnostics.
 	idempotencyKey string
+	unanswered     bool
+	retryCommand   string
 	requestSent    bool // The request reached, or may have reached, the transport.
 	retryable      *bool
 	RetryAfterMs   *int64

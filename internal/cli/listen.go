@@ -194,7 +194,7 @@ func (a *App) executeListen(ctx context.Context, _ *Command, opts Options, req p
 	}
 	state := &listenStreamState{cursor: initialCursor, banner: banner}
 	returnWithCheckpoint := func(primary *CLIError) (any, *CLIError) {
-		if checkpointErr := a.writeListenCheckpoint(opts, state); checkpointErr != nil {
+		if checkpointErr := a.writeListenCheckpoint(opts, state); checkpointErr != nil && primary.ExitCode != ExitUnknown {
 			return nil, checkpointErr
 		}
 		return nil, primary
@@ -591,12 +591,15 @@ func (a *App) consumeListenStreamWithIdleTimeout(ctx context.Context, body io.Re
 	go func() {
 		result <- a.consumeListenStream(consumerCtx, listenActivityReader{reader: body, activity: activity}, opts, forwardTo, source, state)
 	}()
-	stopConsumer := func() {
+	stopConsumer := func() *CLIError {
 		cancelConsumer()
 		_ = body.Close()
 		// The consumer owns cursor and output writes. Join it before the caller
 		// writes a checkpoint or returns to avoid post-checkpoint mutations.
-		<-result
+		if e := <-result; e != nil && e.ExitCode == ExitUnknown {
+			return e
+		}
+		return nil
 	}
 	timer := time.NewTimer(opts.Timeout)
 	defer timer.Stop()
@@ -620,11 +623,12 @@ func (a *App) consumeListenStreamWithIdleTimeout(ctx context.Context, body io.Re
 				timer.Reset(grace)
 				continue
 			}
-			stopConsumer()
+			if e := stopConsumer(); e != nil {
+				return e
+			}
 			return networkError("STREAM_IDLE_TIMEOUT", fmt.Sprintf("The webhook event stream sent no data for %s.", opts.Timeout), context.DeadlineExceeded)
 		case <-ctx.Done():
-			stopConsumer()
-			return nil
+			return stopConsumer()
 		}
 	}
 }
@@ -737,6 +741,9 @@ func (a *App) consumeListenStream(ctx context.Context, body io.Reader, opts Opti
 			return nil
 		}
 	})
+	if e, ok := err.(*CLIError); ok && e.ExitCode == ExitUnknown {
+		return e
+	}
 	if err == nil || errors.Is(err, io.EOF) || errors.Is(err, errListenMaxEventsReached) || ctx.Err() != nil {
 		return nil
 	}
@@ -802,6 +809,9 @@ func (a *App) consumeListenWebhookEvent(ctx context.Context, frame listenSSEFram
 	result := a.forwardListenPayload(ctx, opts.Timeout, forwardTo, source, event)
 	state.forwardEnded.Store(time.Now().UnixNano())
 	state.forwarding.Store(false)
+	if result.signingError != nil && result.signingError.unanswered {
+		return result.signingError
+	}
 	if (result.err != nil || result.signingError != nil) && ctx.Err() != nil {
 		// The listener stopped mid-delivery. Keep the cursor before this event
 		// so a resumed run delivers it again.
@@ -927,6 +937,7 @@ func (a *App) forwardListenAttempt(ctx context.Context, timeout time.Duration, f
 	if err != nil {
 		return listenForwardResult{err: err}
 	}
+	req.GetBody = nil // Only explicit attempts may resend a write.
 	for name, value := range frame.Headers {
 		req.Header.Set(name, value)
 	}
