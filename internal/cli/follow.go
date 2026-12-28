@@ -174,6 +174,7 @@ func (a *App) executeFollow(ctx context.Context, opts Options, req preparedReque
 				if bootstrap || duplicate || row.at.Before(floor) {
 					continue
 				}
+				row.value = mcpObject(a.terminalResponse(&Command{OperationID: "listAPIRequestLogs"}, opts, row.value))
 				var err error
 				switch opts.Output {
 				case "json":

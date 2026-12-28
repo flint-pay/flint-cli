@@ -228,9 +228,13 @@ func (a *App) doRequest(ctx context.Context, baseURL, key, method, path string, 
 	return a.doAPIRequest(ctx, baseURL, key, method, path, body, idempotencyKey, debug, false)
 }
 
+type terminalPolicyKey struct{}
+type terminalPolicy struct{ reveal, save bool }
+
 // versionProbe omits the version pin and reads only response headers. Doctor can
 // discover the server's default version without downloading the OpenAPI document.
 func (a *App) doAPIRequest(ctx context.Context, baseURL, key, method, path string, body []byte, idempotencyKey string, debug, versionProbe bool) (result *apiResponse, requestErr *CLIError) {
+	policy, _ := ctx.Value(terminalPolicyKey{}).(terminalPolicy)
 	responseStatus := 0
 	history := requestHistory{started: time.Now()}
 	replaySafe := method == http.MethodGet || idempotencyKey != "" && !unknownRawOperation(responseContract(ctx))
@@ -278,7 +282,18 @@ func (a *App) doAPIRequest(ctx context.Context, baseURL, key, method, path strin
 		}
 		key = currentKey
 		federated := credential == workloadCredential || strings.HasPrefix(key, "fwat_")
-		attemptCtx, cancelAttempt := context.WithCancel(ctx)
+		// Finish receiving one-time secrets after an interrupt, but never
+		// start another attempt. Preserve the original request deadline.
+		var attemptCtx context.Context
+		var cancelAttempt context.CancelFunc
+		if deadline, ok := ctx.Deadline(); policy.save && ok && method != http.MethodGet {
+			if ctx.Err() != nil {
+				return nil, networkError("CLIENT_CANCELED", "The command was canceled.", ctx.Err())
+			}
+			attemptCtx, cancelAttempt = context.WithDeadline(context.WithoutCancel(ctx), deadline)
+		} else {
+			attemptCtx, cancelAttempt = context.WithCancel(ctx)
+		}
 		defer cancelAttempt()
 		req, err := http.NewRequestWithContext(attemptCtx, method, baseURL+path, bytes.NewReader(body))
 		if err != nil {
@@ -329,13 +344,13 @@ func (a *App) doAPIRequest(ctx context.Context, baseURL, key, method, path strin
 			req.Header.Set("Idempotency-Key", idempotencyKey)
 		}
 		if debug && !isSensitivePath(path) {
-			debugPath := path
+			debugPath := displayPath(path)
 			if federated {
-				debugPath = federationSafe(path, key)
+				debugPath = federationSafe(debugPath, key)
 			}
 			fmt.Fprintf(a.Stderr, "debug: %s %s (attempt %d)\n", method, debugPath, attempt)
 			if idempotencyKey != "" {
-				debugKey := idempotencyKey
+				debugKey := redactText(idempotencyKey)
 				if federated {
 					debugKey = federationSafe(debugKey, key)
 				}
@@ -483,6 +498,11 @@ func (a *App) doAPIRequest(ctx context.Context, baseURL, key, method, path strin
 				value = nil
 			}
 		}
+		// Redact before errors are flattened into retry advice, progress or
+		// stream diagnostics. Never send a refused request to the secrets file.
+		if a.mcpGate == nil && !policy.reveal && (resp.StatusCode < 200 || resp.StatusCode >= 300) {
+			value = maskAPIError(value, command, key, body)
+		}
 		result := &apiResponse{Status: resp.StatusCode, Headers: resp.Header.Clone(), Raw: raw, Value: value}
 		if requestID, ok := lookupPath(value, "request_id"); ok {
 			if id, ok := requestID.(string); ok {
@@ -493,7 +513,13 @@ func (a *App) doAPIRequest(ctx context.Context, baseURL, key, method, path strin
 			if federated {
 				fmt.Fprintf(a.Stderr, "debug: HTTP %d\n", result.Status)
 			} else {
-				debugResponse(a.Stderr, result)
+				display := *result
+				id := ""
+				if command != nil {
+					id = command.OperationID
+				}
+				display.Value, _ = maskResponse(id, value, true)
+				debugResponse(a.Stderr, &display)
 			}
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {

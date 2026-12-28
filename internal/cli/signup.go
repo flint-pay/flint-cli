@@ -273,6 +273,7 @@ func (a *App) runSignup(opts Options) int {
 		return a.fail(withSignupKeyCleanupResult(persistenceErr, cleanupErr, apiKeyID), opts)
 	}
 	a.credentialSavedNotice(resolved.ProfileName)
+	created.Value, _ = maskResponse("createAPIKey", created.Value, true)
 	if m, ok := created.Value.(map[string]any); ok {
 		if data, ok := m["data"].(map[string]any); ok {
 			delete(data, "secret_key")

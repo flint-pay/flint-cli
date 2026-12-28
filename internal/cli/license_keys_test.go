@@ -63,6 +63,12 @@ func TestLicenseRequestsWithAndWithoutCredentials(t *testing.T) {
 				if tc.args[0] != "api" && !(authenticated && tc.args[1] == "release") {
 					tc.args = append(tc.args, "--key", testLicenseValue, "--product-ids", testLicenseProduct)
 				}
+				if !authenticated {
+					if exit, body := runJSON(t, app, out, tc.args...); exit != ExitAuth || lookupPathValue(body, "error.code") != "LIVE_ACKNOWLEDGEMENT_REQUIRED" || len(paths) != 0 {
+						t.Fatalf("anonymous request without --live: exit=%d result=%v", exit, body)
+					}
+					tc.args = append(tc.args, "--live")
+				}
 				if exit, body := runJSON(t, app, out, tc.args...); exit != ExitOK {
 					t.Fatalf("exit=%d result=%v", exit, body)
 				}

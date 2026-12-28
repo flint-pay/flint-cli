@@ -309,7 +309,7 @@ func (a *App) mcpRouteCall(method, path string, body map[string]any, policy mcpP
 				args[name] = list
 			}
 		}
-		if environment == "live" && policy.allowLive {
+		if (environment == "live" || environment == environmentUnverified) && policy.allowLive {
 			args["_flint"] = map[string]any{"live": true}
 		}
 		return a.mcpOperationCall(cmd, args)
@@ -411,7 +411,7 @@ func (a *App) mcpRecoveryActions(cmd *Command, args map[string]any, policy mcpPo
 						}
 					}
 				}
-				if environment == "live" && policy.allowLive {
+				if (environment == "live" || environment == environmentUnverified) && policy.allowLive {
 					inputs["_flint"] = map[string]any{"live": true}
 				}
 				actions = append(actions, mcpAgentAction("Look up the result before acting again. An empty list does not prove the write had no effect.", a.mcpOperationCall(target, inputs)))
@@ -546,7 +546,7 @@ func (a *App) mcpNextActions(cmd *Command, args map[string]any, opts Options, po
 			}
 			controls["live"] = true
 			acknowledged["_flint"] = controls
-			return append(actions, mcpAgentAction("Acknowledge the live environment with live: true.", a.mcpOperationCall(cmd, acknowledged), cmd.OperationID))
+			return append(actions, mcpAgentAction("Acknowledge possible live access with live: true.", a.mcpOperationCall(cmd, acknowledged), cmd.OperationID))
 		}
 	case "LIVE_ACCESS_DISABLED":
 		return append(actions, mcpUserAction("restart this MCP server with --allow-live, or configure a sandbox credential."))

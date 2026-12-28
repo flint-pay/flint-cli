@@ -46,9 +46,11 @@ func TestMCPGatePolicyMatrix(t *testing.T) {
 		{"live_disabled_destructive_cannot_override", "live", false, mcpPolicy{allowDestructive: true}, true, true, liveDisabled},
 		{"live_missing_per_call_ack", "live", false, mcpPolicy{allowLive: true}, false, false, liveUnacknowledged},
 		{"live_missing_ack_destructive_cannot_override", "live", false, mcpPolicy{allowLive: true, allowDestructive: true}, false, true, liveUnacknowledged},
-		{"unverified_elicitation", "unverified", false, mcpPolicy{}, false, true, elicitation},
-		{"unverified_fallback", "unverified", false, mcpPolicy{}, false, false, fallback},
-		{"unverified_allow_destructive", "unverified", false, mcpPolicy{allowDestructive: true}, false, true, selfConfirm},
+		{"unverified_disabled", "unverified", false, mcpPolicy{allowDestructive: true}, true, true, liveDisabled},
+		{"unverified_missing_ack", "unverified", false, mcpPolicy{allowLive: true, allowDestructive: true}, false, true, liveUnacknowledged},
+		{"unverified_elicitation", "unverified", false, mcpPolicy{allowLive: true}, true, true, elicitation},
+		{"unverified_fallback", "unverified", false, mcpPolicy{allowLive: true}, true, false, fallback},
+		{"unverified_allow_destructive", "unverified", false, mcpPolicy{allowLive: true, allowDestructive: true}, true, true, selfConfirm},
 		{"local_live_credential", "live", true, mcpPolicy{}, false, true, sandbox},
 		{"local_unverified_credential", "unverified", true, mcpPolicy{}, false, true, sandbox},
 		{"local_all_flags", "live", true, mcpPolicy{allowLive: true, allowDestructive: true}, true, true, sandbox},
@@ -116,26 +118,6 @@ func TestMCPGatePolicySandboxAndLocalFlagsCannotAddHumanApproval(t *testing.T) {
 			}
 			if got := mcpDecideGate(policy, call); got != want {
 				t.Fatalf("policy=%+v call=%+v: got %+v, want %+v", policy, call, got, want)
-			}
-		}
-	}
-}
-
-func TestMCPGatePolicyUnverifiedAccessFlagsDoNotRefuseOrAcknowledge(t *testing.T) {
-	for _, gated := range []bool{false, true} {
-		for _, confirm := range []bool{false, true} {
-			for _, elicitation := range []bool{false, true} {
-				for _, allowDestructive := range []bool{false, true} {
-					policy := mcpPolicy{allowDestructive: allowDestructive}
-					call := mcpGateInput{Environment: environmentUnverified, Write: true, Gated: gated, Confirm: confirm, Elicitation: elicitation}
-					want := mcpDecideGate(policy, call)
-					for mask := 0; mask < 4; mask++ {
-						policy.allowLive, call.Live = mask&1 != 0, mask&2 != 0
-						if got := mcpDecideGate(policy, call); got != want {
-							t.Fatalf("unverified behavior changed with live access flags: policy=%+v call=%+v: got %+v, want %+v", policy, call, got, want)
-						}
-					}
-				}
 			}
 		}
 	}

@@ -67,7 +67,7 @@ func TestHeadlessCheckoutOriginJSONInput(t *testing.T) {
 				t.Fatal(err)
 			}
 			app.Stdin = strings.NewReader(string(raw))
-			argv = append(argv, "--input", "-", "--output", "json")
+			argv = append(argv, "--input", "-", "--output", "json", "--reveal")
 			if exit := app.Run(argv); exit != ExitOK || stderr.Len() != 0 {
 				t.Fatalf("exit=%d stdout=%s stderr=%s", exit, out, stderr)
 			}
@@ -191,8 +191,10 @@ func TestGiftCardChallengeErrorPreservesRemediation(t *testing.T) {
 				t.Fatalf("key missing from challenge error: %s", out)
 			}
 			delete(actual, "details")
-			// No retry policy was supplied, so retain the server's remediation
-			// exactly without adding advice about resending this request.
+			// Keep the action and retry policy, but hide its bearer URL.
+			if reason != "page_origin_required" {
+				lookupPathValue(apiError, "remediation.next_actions.0").(map[string]any)["url"] = mcpRedacted
+			}
 			apiError["http_status"] = float64(http.StatusBadRequest)
 			if calls != 1 || !reflect.DeepEqual(actual, apiError) {
 				t.Fatalf("calls=%d challenge error changed: %s", calls, out)

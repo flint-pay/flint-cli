@@ -301,6 +301,8 @@ func TestEveryParserFlagHasPositiveCase(t *testing.T) {
 		"profile":          {"version", "--profile", "test"},
 		"progress":         {"customers", "list", "--all", "--progress", "plain"},
 		"quiet":            {"version", "--quiet"},
+		"reveal":           {"api-keys", "create", "--reveal"},
+		"secrets-file":     {"api-keys", "create", "--secrets-file", "result.json"},
 		"select":           {"version", "--select", "cli_version,api_version"},
 		"stdin":            {"auth", "import", "--stdin"},
 		"timeout":          {"auth", "status", "--timeout", "1s"},
@@ -1425,7 +1427,7 @@ func exhaustiveRemoteInvocation(command *Command) []string {
 	if command.Mutation || command.Destructive {
 		argv = append(argv, "--confirm")
 	}
-	if strings.HasPrefix(command.CanonicalName, "sandboxes.") || exhaustiveSessionCredential(command) != "" {
+	if strings.HasPrefix(command.CanonicalName, "sandboxes.") || exhaustiveSessionCredential(command) != "" || command.OperationID == "refreshCustomerSession" {
 		argv = append(argv, "--live")
 	}
 	return argv

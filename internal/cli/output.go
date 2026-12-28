@@ -96,16 +96,24 @@ func (a *App) writeError(err *CLIError, opts Options) {
 		if !opts.streamCommand && opts.Output == "ndjson" {
 			writer = a.Stderr
 		}
-		_ = writeJSON(writer, body)
+		var display any = body
+		if a.mcpGate == nil && !opts.Reveal {
+			if normalized, e := normalizeOutput(body); e == nil {
+				display, _ = maskResponse("", normalized, true)
+			} else {
+				display = map[string]any{"error": map[string]any{"code": "OUTPUT_ENCODING_FAILED"}}
+			}
+		}
+		_ = writeJSON(writer, display)
 		return
 	}
-	fmt.Fprintln(a.Stderr, err.Message)
+	fmt.Fprintln(a.Stderr, redactText(err.Message))
 	if err.RequestID != "" {
-		fmt.Fprintf(a.Stderr, "Request ID: %s\n", err.RequestID)
+		fmt.Fprintf(a.Stderr, "Request ID: %s\n", redactText(err.RequestID))
 	}
 	if details, ok := err.Details.(map[string]any); ok {
 		if err.idempotencyKey != "" && details["outcome"] != "unknown" {
-			fmt.Fprintln(a.Stderr, "Idempotency key: "+terminalSafe(err.idempotencyKey))
+			fmt.Fprintln(a.Stderr, "Idempotency key: "+terminalSafe(redactText(err.idempotencyKey)))
 		}
 		if remediation, ok := details["remediation"].(map[string]any); ok {
 			renderRemediation(a.Stderr, remediation)
@@ -294,6 +302,15 @@ func (a *App) writeResult(value any, cmd *Command, opts Options) *CLIError {
 		values, ok := value.(fieldResults)
 		if !ok {
 			values = fieldResults{value}
+		}
+		// A future API can put a recognizable credential in a previously
+		// public field. Never pass that marker to a script as a usable value.
+		if !opts.Reveal && a.mcpGate == nil {
+			for _, v := range values {
+				if v == mcpRedacted {
+					return revealRequired("field")
+				}
+			}
 		}
 		for _, v := range values {
 			if text, ok := v.(string); ok {

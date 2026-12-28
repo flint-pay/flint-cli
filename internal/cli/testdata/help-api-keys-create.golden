@@ -26,7 +26,7 @@ Global flags:
   --credential-store keyring|file  Credential backend (or FLINT_CREDENTIAL_STORE; defaults to the profile store or keyring)
 
 Capability flags:
-  --idempotency-key KEY  --dry-run=client  --confirm  --field PATH (inside the resource; strings raw, other values JSON)  --select FIELDS (inside each resource)  --jq EXPR  --timeout DURATION
+  --reveal (print hidden response secrets)  --secrets-file PATH (save secrets to a new private file)  --idempotency-key KEY  --dry-run=client  --confirm  --field PATH (inside the resource; strings raw, other values JSON)  --select FIELDS (inside each resource)  --jq EXPR  --timeout DURATION
   --timeout is the total request budget including retries (default 150s).
 
 Examples:

@@ -1,0 +1,374 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func secretTestApp(t *testing.T, reply func(*http.Request) *http.Response) (*App, *bytes.Buffer, *bytes.Buffer) {
+	t.Helper()
+	app, out, stderr := testApp(t, "http://127.0.0.1:1")
+	app.HTTPClient = &http.Client{Transport: listenRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/v1/auth-context" {
+			return outcomeResponse(200, "req_auth", authContextJSON("sandbox")), nil
+		}
+		return reply(r), nil
+	})}
+	return app, out, stderr
+}
+
+func keyArgs(flags ...string) []string {
+	return append([]string{"api-keys", "create", "--name", "example", "--access", "read_only", "--confirm", "--idempotency-key", "same-action"}, flags...)
+}
+
+const issuedKey = "key_one_time_fixture"
+const keyReply = `{"data":{"api_key_id":"key_fixture","secret_key":"` + issuedKey + `","echo":"copy of ` + issuedKey + `","other_id":"` + issuedKey + `","future_token":"opaque-new-field"},"meta":{"trace_id":"` + issuedKey + `"}}`
+
+func TestTerminalSecretsOutputAndReplay(t *testing.T) {
+	for _, flags := range [][]string{
+		{}, {"-o", "json", "--debug"}, {"--jq", ".data.secret_key"}, {"--select", "secret_key,api_key_id", "-o", "json"}, {"--field", "api_key_id", "--quiet"},
+	} {
+		t.Run(strings.Join(flags, " "), func(t *testing.T) {
+			app, out, stderr := secretTestApp(t, func(r *http.Request) *http.Response {
+				if r.Header.Get("Idempotency-Key") != "same-action" {
+					t.Error("missing replay key")
+				}
+				return outcomeResponse(200, "req_key", keyReply)
+			})
+			for i := 1; i <= 2; i++ {
+				if exit := app.Run(keyArgs(flags...)); exit != 0 {
+					t.Fatalf("exit %d: %s %s", exit, out, stderr)
+				}
+				files, _ := filepath.Glob(filepath.Join(app.ConfigDir, "secrets", "*.json"))
+				if len(files) != i {
+					t.Fatalf("expected %d saved results, got %d", i, len(files))
+				}
+				for _, path := range files {
+					var record secretRecord
+					raw, err := os.ReadFile(path)
+					if err != nil || json.Unmarshal(raw, &record) != nil || record.Operation != "createAPIKey" || record.ResourceID != "key_fixture" || record.CreatedAt.IsZero() || len(record.Fields) != 1 || record.Fields["/data/secret_key"] != issuedKey || !strings.Contains(stderr.String(), path) {
+						t.Fatalf("unexpected handoff: %s %v %s", raw, err, stderr)
+					}
+					for name, perm := range map[string]os.FileMode{path: 0600, filepath.Dir(path): 0700} {
+						if info, err := os.Stat(name); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != perm {
+							t.Errorf("permissions for %s", name)
+						}
+					}
+				}
+			}
+			history, _ := os.ReadFile(filepath.Join(app.ConfigDir, "history.json"))
+			if strings.Contains(out.String()+stderr.String()+string(history), issuedKey) || strings.Contains(out.String()+stderr.String(), "opaque-new-field") || !strings.Contains(out.String(), mcpRedacted) && !containsString(flags, "--field") {
+				t.Fatalf("unsafe output: %s %s %s", out, stderr, history)
+			}
+		})
+	}
+}
+
+func TestTerminalSecretFieldPreflight(t *testing.T) {
+	app, out, stderr := testApp(t, "http://127.0.0.1:1")
+	app.HTTPClient = &http.Client{Transport: listenRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		t.Fatalf("preflight sent %s", r.URL.Path)
+		return nil, nil
+	})}
+	for _, args := range [][]string{
+		keyArgs("--field", "secret_key"),
+		{"api", "post", "/v1/gift-cards", "--field", "code"},
+		{"api", "get", "/v1/future", "--field", "new.refresh_token"},
+		{"api", "get", "/v1/files/file_test", "--field", "upload.url"},
+		{"license-keys", "rotate-key", "lk_fixture", "--field", "key"},
+		{"invoices", "pdf", "get", "inv_fixture", "--save-to", "-"},
+	} {
+		out.Reset()
+		stderr.Reset()
+		if exit := app.Run(args); exit != ExitUsage || !strings.Contains(stderr.String(), "--reveal") || out.Len() != 0 {
+			t.Errorf("%v: %d %s %s", args, exit, out, stderr)
+		}
+	}
+}
+
+func TestTerminalExplicitSecrets(t *testing.T) {
+	app, out, stderr := secretTestApp(t, func(r *http.Request) *http.Response { return outcomeResponse(200, "req_key", keyReply) })
+	if exit := app.Run(keyArgs("--reveal", "--field", "secret_key")); exit != 0 || out.String() != issuedKey+"\n" || stderr.Len() != 0 {
+		t.Fatalf("reveal: %d %s %s", exit, out, stderr)
+	}
+	history, _ := os.ReadFile(filepath.Join(app.ConfigDir, "history.json"))
+	if bytes.Contains(history, []byte(issuedKey)) {
+		t.Error("history contains a revealed key")
+	}
+	out.Reset()
+	path := filepath.Join(t.TempDir(), "handoff.json")
+	if exit := app.Run(keyArgs("--secrets-file", path, "--jq", ".data.future_token")); exit != 0 || !strings.Contains(out.String(), mcpRedacted) {
+		t.Fatalf("file: %d %s %s", exit, out, stderr)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil || !bytes.Contains(raw, []byte(issuedKey)) || !bytes.Contains(raw, []byte("opaque-new-field")) {
+		t.Errorf("explicit file: %s %v", raw, err)
+	}
+	if _, err := os.Stat(filepath.Join(app.ConfigDir, "secrets")); !os.IsNotExist(err) {
+		t.Errorf("unexpected automatic file")
+	}
+}
+
+func TestTerminalSecretsRefusedOrOmitted(t *testing.T) {
+	for _, status := range []int{400, 200} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			app, out, stderr := secretTestApp(t, func(r *http.Request) *http.Response {
+				reply := `{"data":{"api_key_id":"key_replayed","secret_key":null}}`
+				if status == 400 {
+					reply = `{"error":{"type":"invalid_request_error","code":"REJECTED","message":"invalid opaque-secret","details":[{"future_token":"opaque-secret"}],"remediation":{"next_actions":[{"reason_message":"copy opaque-secret"}]}}}`
+				}
+				return outcomeResponse(status, "req_response", reply)
+			})
+			for _, output := range []string{"human", "json"} {
+				path := filepath.Join(t.TempDir(), "new.json")
+				exit := app.Run(keyArgs("--secrets-file", path, "--output", output, "--debug"))
+				if (status == 200) != (exit == 0) || strings.Contains(out.String()+stderr.String(), "opaque-secret") {
+					t.Fatalf("exit=%d %s %s", exit, out, stderr)
+				}
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Fatalf("left behind %s", path)
+				}
+			}
+		})
+	}
+}
+
+func TestTerminalSecretsDestinationSafety(t *testing.T) {
+	app, out, stderr := secretTestApp(t, func(*http.Request) *http.Response { t.Fatal("sent after failed preflight"); return nil })
+	dir := t.TempDir()
+	file := filepath.Join(dir, "existing")
+	if err := os.WriteFile(file, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	destinations := []string{file, filepath.Join(dir, "missing", "result.json")}
+	if err := os.Symlink(file, filepath.Join(dir, "link")); err == nil {
+		destinations = append(destinations, filepath.Join(dir, "link"))
+		if err := os.Symlink(dir, filepath.Join(dir, "folder")); err != nil {
+			t.Fatal(err)
+		}
+		destinations = append(destinations, filepath.Join(dir, "folder", "new"))
+	}
+	for _, path := range destinations {
+		if exit := app.Run(keyArgs("--secrets-file", path)); exit != ExitAuth {
+			t.Errorf("exit=%d %s %s", exit, out, stderr)
+		}
+	}
+	if data, _ := os.ReadFile(file); string(data) != "original" {
+		t.Error("overwrote destination")
+	}
+	if runtime.GOOS != "windows" {
+		state := filepath.Join(app.ConfigDir, "secrets")
+		if err := os.Mkdir(state, 0500); err != nil {
+			t.Fatal(err)
+		}
+		if exit := app.Run(keyArgs()); exit != ExitAuth {
+			t.Fatalf("read-only state exit=%d", exit)
+		}
+	}
+}
+
+func TestTerminalSecretsConcurrentReservation(t *testing.T) {
+	var calls atomic.Int32
+	reply := func(*http.Request) *http.Response {
+		calls.Add(1)
+		return outcomeResponse(200, "req_key", keyReply)
+	}
+	first, _, _ := secretTestApp(t, reply)
+	second, _, _ := secretTestApp(t, reply)
+	path := filepath.Join(t.TempDir(), "one.json")
+	var wg sync.WaitGroup
+	for _, app := range []*App{first, second} {
+		wg.Go(func() { app.Run(keyArgs("--secrets-file", path)) })
+	}
+	wg.Wait()
+	raw, err := os.ReadFile(path)
+	if err != nil || !bytes.Contains(raw, []byte(issuedKey)) || calls.Load() != 1 {
+		t.Errorf("calls=%d file=%s err=%v", calls.Load(), raw, err)
+	}
+}
+
+func TestTerminalSecretsInterruptedAndFailedWrite(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	app, out, stderr := secretTestApp(t, func(r *http.Request) *http.Response {
+		cancel()
+		if r.Context().Err() != nil {
+			t.Error("interrupted response read")
+		}
+		return outcomeResponse(200, "req_key", keyReply)
+	})
+	app.Context = ctx
+	path := filepath.Join(t.TempDir(), "secret.json")
+	app.Run(keyArgs("--secrets-file", path))
+	if raw, err := os.ReadFile(path); err != nil || !bytes.Contains(raw, []byte(issuedKey)) || strings.Contains(out.String()+stderr.String(), issuedKey) {
+		t.Errorf("interrupted save: %v %s %s", err, out, stderr)
+	}
+	target, err := app.reserveSecrets(filepath.Join(t.TempDir(), "broken"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer target.close()
+	_ = target.file.Close() // Force a post-response I/O error independent of platform.
+	var result any
+	if err := json.Unmarshal([]byte(keyReply), &result); err != nil {
+		t.Fatal(err)
+	}
+	masked := app.terminalResponse(&Command{OperationID: "createAPIKey"}, Options{secrets: target}, result)
+	if lookupPathValue(masked, "data.secret_key") != mcpRedacted || !strings.Contains(stderr.String(), issuedKey) || !strings.Contains(stderr.String(), "could not save") || strings.Contains(stderr.String(), "opaque-new-field") {
+		t.Errorf("incorrect emergency handoff: %s", stderr)
+	}
+}
+
+func TestTerminalSecretsStream(t *testing.T) {
+	const private = "opaque-stream-fixture"
+	app, out, stderr := secretTestApp(t, func(r *http.Request) *http.Response {
+		next := ""
+		if r.URL.Query().Get("page_token") == "" {
+			next = "second"
+		}
+		return outcomeResponse(200, "req_page", fmt.Sprintf(`{"data":[{"customer_id":"cus_fixture","future_secret":%q}],"next_page_token":%q}`, private, next))
+	})
+	for _, args := range [][]string{
+		{"customers", "list", "--all", "-o", "json"},
+		{"customers", "list", "--all", "-o", "ndjson"},
+		{"api", "GET", "/v1/future", "--paginate"},
+	} {
+		out.Reset()
+		if exit := app.Run(args); exit != 0 || strings.Count(out.String(), mcpRedacted) != 2 || strings.Contains(out.String()+stderr.String(), private) {
+			t.Errorf("%v: %d %s %s", args, exit, out, stderr)
+		}
+	}
+	for _, output := range []string{"human", "ndjson", "json"} {
+		out.Reset()
+		opts := defaultOptions()
+		opts.Output = output
+		event := listenEventFrame("whev_fixture", "customer.created", `{"data":{"future_token":"`+private+`"}}`)
+		if e := app.consumeListenStream(t.Context(), strings.NewReader(event), opts, "", listenDeliverySource{}, &listenStreamState{}); e != nil || !strings.Contains(out.String(), mcpRedacted) || strings.Contains(out.String(), private) {
+			t.Errorf("listen %v: %s %s", e, out, stderr)
+		}
+	}
+}
+
+func TestTerminalSecretsFollow(t *testing.T) {
+	base := time.Now().UTC().Truncate(time.Second)
+	app, out, stderr := secretTestApp(t, func(r *http.Request) *http.Response {
+		response := outcomeResponse(200, "req_log", fmt.Sprintf(`{"data":[{"api_request_log_id":"rlog_fixture","created_at":%q,"future_token":"opaque-follow","error_summary":"opaque-follow"}]}`, base.Format(time.RFC3339)))
+		response.Header.Set("Date", base.Format(http.TimeFormat))
+		return response
+	})
+	for _, output := range []string{"human", "ndjson", "json"} {
+		out.Reset()
+		fakeFollowClock(app, base, 1)
+		if exit := app.Run([]string{"api-request-logs", "list", "--created-after", base.Add(-time.Minute).Format(time.RFC3339), "--follow", "--max-events", "1", "-o", output}); exit != 0 || strings.Contains(out.String()+stderr.String(), "opaque-follow") || !strings.Contains(out.String(), mcpRedacted) {
+			t.Errorf("follow %d %s %s", exit, out, stderr)
+		}
+	}
+}
+
+func TestTerminalSecretShareableLinks(t *testing.T) {
+	const link = "https://example.com/pay?token=public-link"
+	for _, tc := range []struct {
+		field string
+		args  []string
+	}{
+		{"url", []string{"checkout-sessions", "create", "--quick-pay-name", "Fixture", "--amount", "1000", "--currency", "USD"}},
+		{"public_url", []string{"invoices", "create", "--order-id", "ord_fixture", "--idempotency-key", "invoice-test"}},
+		{"url", []string{"orders", "access-links", "create", "ord_fixture"}},
+	} {
+		t.Run(strings.Join(tc.args[:2], "."), func(t *testing.T) {
+			app, out, stderr := secretTestApp(t, func(*http.Request) *http.Response {
+				return outcomeResponse(200, "req_link", fmt.Sprintf(`{"data":{%q:%q,"future_token":"private-value"}}`, tc.field, link))
+			})
+			for _, flags := range [][]string{nil, {"-o", "json"}, {"--select", tc.field, "-o", "json"}, {"--field", tc.field}, {"--jq", ".data." + tc.field}} {
+				out.Reset()
+				if exit := app.Run(append(tc.args, flags...)); exit != 0 || !strings.Contains(out.String(), link) || strings.Contains(out.String()+stderr.String(), "private-value") {
+					t.Errorf("%v exit=%d: %s %s", flags, exit, out, stderr)
+				}
+			}
+		})
+	}
+}
+
+func TestTerminalSecretLicenseReveal(t *testing.T) {
+	app, out, stderr := secretTestApp(t, func(*http.Request) *http.Response {
+		return outcomeResponse(200, "req_license", `{"data":{"key":"`+testLicenseValue+`","future_secret":"fixture-hidden"}}`)
+	})
+	for _, args := range [][]string{{"license-keys", "reveal", "lk_fixture", "--confirm"}, {"license-keys", "rotate-key", "lk_fixture", "--confirm", "--idempotency-key", "rotate-fixture"}} {
+		out.Reset()
+		if exit := app.Run(args); exit != 0 || strings.Contains(out.String(), testLicenseValue) != (args[1] == "reveal") || strings.Contains(out.String()+stderr.String(), "fixture-hidden") {
+			t.Errorf("exit=%d: %s %s", exit, out, stderr)
+		}
+	}
+}
+
+func TestSessionRefreshNeedsLiveAcknowledgement(t *testing.T) {
+	calls := 0
+	app, out, stderr := secretTestApp(t, func(r *http.Request) *http.Response {
+		calls++
+		if r.Header.Get("Authorization") != "" || r.URL.Path != "/v1/customer-sessions/refresh" {
+			t.Errorf("unexpected request to %s", r.URL.Path)
+		}
+		return outcomeResponse(200, "req_session", `{"data":{"secret":"session-fixture"}}`)
+	})
+	t.Setenv("FLINT_API_KEY", "")
+	for i, args := range [][]string{{"customer-sessions", "refresh"}, {"api", "POST", "/v1/customer-sessions/refresh"}} {
+		args = append(args, "--idempotency-key", "refresh-fixture", "--input", `{"refresh_token":"refresh-fixture"}`)
+		if exit, body := runJSON(t, app, out, args...); exit != ExitAuth || lookupPathValue(body, "error.code") != "LIVE_ACKNOWLEDGEMENT_REQUIRED" || calls != i {
+			t.Errorf("missing acknowledgement: %d %s %s", exit, out, stderr)
+		}
+		if exit, body := runJSON(t, app, out, append(args, "--live")...); exit != 0 || lookupPathValue(body, "data.secret") != mcpRedacted || calls != i+1 {
+			t.Errorf("with --live: %d %s %s", exit, out, stderr)
+		}
+	}
+}
+
+func TestTerminalSecretRequestEcho(t *testing.T) {
+	for _, format := range []string{"human", "json"} {
+		app, out, stderr := secretTestApp(t, func(*http.Request) *http.Response {
+			return outcomeResponse(400, "req_invalid", `{"error":{"code":"REJECTED","message":"invalid `+testLicenseValue+`","remediation":{"next_steps":"replace `+testLicenseValue+`"}}}`)
+		})
+		args := []string{"license-keys", "validate", "--key", testLicenseValue, "--product-ids", testLicenseProduct, "-o", format, "--debug"}
+		if exit := app.Run(args); exit != ExitAPI || strings.Contains(out.String()+stderr.String(), testLicenseValue) || !strings.Contains(out.String()+stderr.String(), mcpRedacted) {
+			t.Fatalf("echoed request in %s: %d %s %s", format, exit, out, stderr)
+		}
+	}
+}
+
+func TestTerminalSecretListLinks(t *testing.T) {
+	const link = "https://example.com/checkout?token=shareable"
+	app, out, stderr := secretTestApp(t, func(r *http.Request) *http.Response {
+		return outcomeResponse(200, "req_links", `{"data":[{"checkout_session_id":"cs_fixture","url":"`+link+`","future_api_key":"hidden-fixture"}]}`)
+	})
+	for _, args := range [][]string{{"checkout-sessions", "list", "--output", "ndjson"}, {"checkout-sessions", "list", "--all", "--field", "url"}} {
+		out.Reset()
+		if exit := app.Run(args); exit != 0 || !strings.Contains(out.String(), link) || strings.Contains(out.String()+stderr.String(), "hidden-fixture") {
+			t.Errorf("exit=%d: %s %s", exit, out, stderr)
+		}
+	}
+}
+
+func TestTerminalSecretRefusalRemovesReservation(t *testing.T) {
+	app, out, stderr := secretTestApp(t, func(*http.Request) *http.Response {
+		t.Fatal("sent a refused request")
+		return nil
+	})
+	t.Setenv("FLINT_API_KEY", "")
+	path := filepath.Join(t.TempDir(), "session.json")
+	if exit := app.Run([]string{"customer-sessions", "refresh", "--input", `{"refresh_token":"refresh-fixture"}`, "--idempotency-key", "fixture", "--secrets-file", path}); exit != ExitAuth || !strings.Contains(stderr.String(), "--live") {
+		t.Fatalf("exit=%d: %s %s", exit, out, stderr)
+	}
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Errorf("refused request left a file: %v", err)
+	}
+}

@@ -100,7 +100,7 @@ func mcpDecideGate(policy mcpPolicy, call mcpGateInput) mcpGateDecision {
 	if call.Local {
 		environment = "sandbox"
 	}
-	if environment == "live" {
+	if environment == "live" || environment == environmentUnverified {
 		if !policy.allowLive {
 			return reject("LIVE_ACCESS_DISABLED", "")
 		}
@@ -111,8 +111,6 @@ func mcpDecideGate(policy mcpPolicy, call mcpGateInput) mcpGateDecision {
 	if !call.Write || !call.Gated {
 		return mcpGateDecision{Action: mcpGateRun}
 	}
-	// Unknown/unverified environments use live confirmation rules, without the
-	// verified-live access restriction or acknowledgement requirement above.
 	if environment != "sandbox" && !policy.allowDestructive && !call.Elicitation {
 		return reject("CONFIRMATION_NEEDS_USER", "")
 	}
@@ -185,11 +183,6 @@ func (g *mcpCallGate) afterAuth(auth AuthContext) *CLIError {
 	g.environment, g.merchant = normalizeEnvironment(auth.Environment), auth.MerchantID
 	call := g.input
 	call.Environment, call.Write, call.Gated = g.environment, false, false
-	if auth.AuthType == "none" && (g.entry.OperationID == "createLicenseKeyActivation" || g.entry.OperationID == "releaseLicenseKeyActivation") {
-		// Anonymous product IDs can target live devices. With no verified
-		// credential, require the same permissions as for a live write.
-		call.Environment = "live"
-	}
 	decision := mcpDecideGate(g.policy, call)
 	if decision.Action == mcpGateReject {
 		return g.failure(decision, "")
@@ -239,8 +232,14 @@ func (g *mcpCallGate) failure(decision mcpGateDecision, message string) *CLIErro
 			message = "This MCP server is read-only and cannot run this write."
 		case "LIVE_ACCESS_DISABLED":
 			message = mcpLiveDisabledMessage
+			if g.environment == environmentUnverified {
+				message = "Flint can't verify this request's environment. Ask the user to restart the server with --allow-live, then set live: true on the call."
+			}
 		case "LIVE_ACKNOWLEDGEMENT_REQUIRED":
 			message = "This operation uses live data. Set live: true to acknowledge production access."
+			if g.environment == environmentUnverified {
+				message = "Flint can't verify this request's environment. Set live: true to acknowledge possible production access."
+			}
 		case "CONFIRMATION_REQUIRED":
 			message = "This operation requires confirm: true. Inspect its effect with dry_run: true first where available."
 		case "CONFIRMATION_NEEDS_USER":

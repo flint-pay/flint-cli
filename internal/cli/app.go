@@ -99,6 +99,10 @@ func (a *App) Run(argv []string) int {
 	}
 	ctx = withOAuthContext(ctx, resolved.ContextID)
 	effective := resolveAPICommand(cmd, opts)
+	if e := a.prepareSecrets(effective, &opts); e != nil {
+		return a.fail(e, opts)
+	}
+	defer opts.secrets.close()
 	paths, pathErr := outputPaths(opts)
 	if pathErr != nil {
 		return a.fail(pathErr, opts)
@@ -158,6 +162,9 @@ func (a *App) Run(argv []string) int {
 		// override its per-call decision, including for unverified tokens.
 		opts.Live = normalizeEnvironment(authContext.Environment) != "sandbox"
 	}
+	if authContext.AuthType == "none" && authContext.Environment == environmentUnverified && opts.requiresResourceAccess() && !opts.Live {
+		return a.fail(configError("LIVE_ACKNOWLEDGEMENT_REQUIRED", "Flint can't tell whether the supplied IDs or refresh token access live data. Add --live even if you expect a sandbox.", nil), opts)
+	}
 	affinity := effective.EnvironmentAffinity
 	if effective.OperationID == "authorizePartnerInstall" {
 		// The browser entry point is public, but a live authorization still
@@ -200,7 +207,11 @@ func (a *App) Run(argv []string) int {
 		return ExitOK
 	}
 	if !opts.DryRunClient() && effective.Mutation {
-		if err := a.recordHistory(value, effective.CanonicalName, historyScopeFromResolved(resolved)); err != nil && !opts.Quiet {
+		history := value
+		if opts.Reveal || a.mcpGate != nil {
+			history, _ = maskResponse(effective.OperationID, value, true)
+		}
+		if err := a.recordHistory(history, effective.CanonicalName, historyScopeFromResolved(resolved)); err != nil && !opts.Quiet {
 			fmt.Fprintln(a.Stderr, "warning: could not record resource history: "+err.Error())
 		}
 	}
@@ -433,12 +444,14 @@ func (a *App) printCommandHelp(cmd *Command) {
 
 	fmt.Fprintln(a.Stdout, cmd.Description)
 	if optionalAuth(cmd) {
-		fmt.Fprintln(a.Stdout, "Credential: an API key is optional. Without a credential, supply the license key and product IDs. The first product ID selects the environment.")
+		fmt.Fprintln(a.Stdout, "Credential: an API key is optional. Without a credential, supply the license key, product IDs and --live. The first product ID selects the environment.")
 	}
 	switch cmd.OperationID {
 	case "listSandboxes":
 		fmt.Fprintln(a.Stdout, "Use a live credential and pass --live to list sandboxes.")
-	case "revealLicenseKey", "rotateLicenseKeyKey":
+	case "refreshCustomerSession":
+		fmt.Fprintln(a.Stdout, "Pass --live because the refresh token can select a live session.")
+	case "revealLicenseKey":
 		fmt.Fprintln(a.Stdout, "The response prints a full license key. Keep the output private.")
 	}
 	if cmd.Audience == "buyer" {
@@ -490,6 +503,9 @@ func (a *App) printCommandHelp(cmd *Command) {
 	fmt.Fprintln(a.Stdout, "  --merchant/--sandbox select partner targets; other credentials must match these guards.")
 	fmt.Fprintln(a.Stdout, "  --credential-store keyring|file  Credential backend (or FLINT_CREDENTIAL_STORE; defaults to the profile store or keyring)")
 	var capabilities []string
+	if !cmd.Local {
+		capabilities = append(capabilities, "--reveal (print hidden response secrets)", "--secrets-file PATH (save secrets to a new private file)")
+	}
 	if cmd.Supports.IdempotencyKey {
 		capabilities = append(capabilities, "--idempotency-key KEY")
 	}

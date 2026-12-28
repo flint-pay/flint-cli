@@ -115,6 +115,9 @@ type Options struct {
 	Debug           bool
 	NoInput         bool
 	Live            bool
+	Reveal          bool
+	SecretsFile     string
+	secrets         *secretFile
 	Sandbox         string
 	Merchant        string
 	ContextID       string

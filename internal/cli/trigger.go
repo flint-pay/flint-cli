@@ -351,7 +351,7 @@ func (a *App) runTrigger(ctx context.Context, recipe triggerRecipe, entry trigge
 		if operation.Method != "GET" {
 			stepKey = prefix + "-" + step.Name
 		}
-		record := map[string]any{"step": step.Name, "operation_id": step.OperationID, "method": operation.Method, "path": path, "idempotency_key": stepKey}
+		record := map[string]any{"step": step.Name, "operation_id": step.OperationID, "method": operation.Method, "path": displayPath(path), "idempotency_key": stepKey}
 		if opts.DryRunClient() {
 			record["body"] = step.Body
 			record["until"] = step.Until
@@ -424,7 +424,9 @@ func (a *App) runTrigger(ctx context.Context, recipe triggerRecipe, entry trigge
 			if matched {
 				break
 			}
-			progress := map[string]any{"type": "wait", "step": step.Name, "observed": observed}
+			display, _ := maskResponse(operation.OperationID, response.Value, true)
+			_, safeObserved := matchConditions(display, conditions, triggerLookupPath)
+			progress := map[string]any{"type": "wait", "step": step.Name, "observed": safeObserved}
 			if opts.Output == "ndjson" {
 				if code := a.outputTriggerRecord(progress, opts); code != ExitOK {
 					return fail(networkError("OUTPUT_WRITE_FAILED", "Could not write trigger progress.", nil), step.Name)
@@ -446,9 +448,10 @@ func (a *App) runTrigger(ctx context.Context, recipe triggerRecipe, entry trigge
 			backoff = min(backoff*2, 10*time.Second)
 		}
 		results[step.Name] = response.Value
+		display, _ := maskResponse(operation.OperationID, response.Value, true)
 		// Missing declared outputs fail closed; secrets remain only in the in-memory response.
 		for name, path := range step.Outputs {
-			value, ok := triggerLookupPath(response.Value, path)
+			value, ok := triggerLookupPath(display, path)
 			if !ok {
 				return fail(invalidResponseError("INVALID_RESPONSE", "Trigger response is missing "+path, nil), step.Name)
 			}
@@ -461,14 +464,14 @@ func (a *App) runTrigger(ctx context.Context, recipe triggerRecipe, entry trigge
 		}
 		for _, name := range []string{"order_id", "customer_id", "refund_id", "checkout_session_id", "dispute_id", "payment_intent_id", "payment_method_id", "test_clock_id", "subscription_plan_id", "subscription_id", "invoice_id", "invoice_manual_payment_id"} {
 			if path, ok := step.Outputs[name]; ok {
-				value, _ := triggerLookupPath(response.Value, path)
+				value, _ := triggerLookupPath(display, path)
 				record["resource_type"] = strings.TrimSuffix(name, "_id")
 				record["resource_id"] = value
 				break
 			}
 		}
 		record["status_code"] = response.Status
-		record["request_id"], _ = triggerLookupPath(response.Value, "request_id")
+		record["request_id"], _ = triggerLookupPath(display, "request_id")
 		records = append(records, record)
 		if opts.Output == "ndjson" {
 			if code := a.outputTriggerRecord(map[string]any{"type": "step", "data": record}, opts); code != ExitOK {

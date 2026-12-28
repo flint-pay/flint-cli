@@ -67,7 +67,7 @@ func TestBuiltCLIExecutesEveryRemoteCommand(t *testing.T) {
 			defer server.Close()
 
 			canonicalArgs := builtRemoteInvocation(command)
-			if accessToken != "" {
+			if accessToken != "" || command.OperationID == "refreshCustomerSession" {
 				canonicalArgs = append(canonicalArgs, "--live")
 			}
 			input := builtInputBody(t, bin, command)

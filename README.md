@@ -115,9 +115,11 @@ flint orders get ord_123 --live
 
 When Flint can't verify a token's environment, `--live` acknowledges that the command may reach live data. Pass it even for a partner app or buyer session token you expect to use in a sandbox. The flag doesn't change the token's environment or replace `--confirm`.
 
+Pass `--live` for `customer-sessions refresh` and for license validation, activation, and release without a credential. The refresh token or product ID can select live data.
+
 Environment credentials (`FLINT_API_KEY`, `FLINT_ACCESS_TOKEN`, or `FLINT_WORKLOAD_IDENTITY_ID`) override configured browser-session contexts. An explicit `--context` cannot be combined with these overrides. Merchant and sandbox guards still apply.
 
-Buyer session commands require `FLINT_ACCESS_TOKEN` with the buyer credential named in their help. For example, `flint me orders list --live` requires a customer session secret (`flint_cses_...`); merchant API keys, saved logins, and workload identities cannot call it. Create a customer session with a merchant credential using `flint customer-sessions create --input '{"customer_id":"CUSTOMER_ID"}' --field secret`, then set `FLINT_ACCESS_TOKEN` to its secret. Checkout-only commands require a checkout session access token (`ckat_v1.`).
+Buyer session commands require `FLINT_ACCESS_TOKEN` with the buyer credential named in their help. For example, `flint me orders list --live` requires a customer session secret (`flint_cses_...`); merchant API keys, saved logins, and workload identities cannot call it. Create a customer session with a merchant credential using `flint customer-sessions create --input '{"customer_id":"CUSTOMER_ID"}' --reveal --field secret`, then set `FLINT_ACCESS_TOKEN` to its secret. Checkout-only commands require a checkout session access token (`ckat_v1.`).
 
 The CLI rejects known credential classes that a route cannot accept before credential lookup or requests, including client dry runs. Customer and checkout session credentials cannot call merchant-only commands. Unset `FLINT_ACCESS_TOKEN` to use your saved merchant login. Partner access tokens only call install-scoped operations. Select their connected merchant with `--merchant` or `FLINT_MERCHANT`. The API validates unknown access token formats.
 
@@ -130,7 +132,7 @@ Set `FLINT_ACCESS_TOKEN` to a short-lived partner app token obtained by your bac
 ```sh
 flint orders list --merchant mer_123 --live
 flint orders list --merchant mer_123 --sandbox test_123 --live
-flint mcp serve --merchant mer_123 --sandbox test_123
+flint mcp serve --allow-live --merchant mer_123 --sandbox test_123
 ```
 
 With a partner app token, `--merchant` sends `Flint-Merchant-Id` on every API request. `FLINT_MERCHANT`, `flint config set merchant mer_123`, and a project's `.flint/config.json` `merchant_id` use the same selection. Flags override environment, project, and profile settings in that order. `--sandbox` or `FLINT_SANDBOX` sends `Flint-Sandbox-Id`; a project `sandbox_id` also applies. Only send a sandbox with a test-mode token. A merchant-bound token can omit the merchant; the API checks any explicit selection against its binding and grant. With API keys and other credentials, these settings remain guards against the credential's own context.
@@ -138,7 +140,7 @@ With a partner app token, `--merchant` sends `Flint-Merchant-Id` on every API re
 If the MCP server has no pinned merchant, pass `merchant` alongside `operation` in `flint_read` or `flint_write`.
 
 ```json
-{"operation":"orders.list","merchant":"mer_123"}
+{"operation":"orders.list","merchant":"mer_123","live":true}
 ```
 
 A call cannot replace a merchant selected in the server's flags, environment, project, or profile. Start an unpinned server to work across connected merchants. Partner tokens keep their mode in Flint; the CLI treats it as unverified and requires confirmation for sensitive writes. MCP also requires user approval through elicitation unless the server permits agent confirmation with `--allow-destructive`. Dry-run headers and confirmation output identify the selected merchant. The API still checks the app's permissions and merchant grant.
@@ -213,7 +215,7 @@ Use `flint license-keys` to find, manage, and check issued keys,
 `flint license-key-activations` to manage devices, and `flint license-key-pools`
 to manage stock. `license-keys validate` and `license-key-activations create`
 and `release` accept a license key and one or more `--product-ids` values
-without an API credential. The first product ID selects the environment.
+without an API credential. Pass `--live` in that case because the first product ID selects the environment.
 Use a credential-free profile with no environment credentials for that check,
 and use sandbox product IDs to test sandbox keys. Pass the key in JSON
 through `--input -` to keep it out of the command line.
@@ -228,11 +230,12 @@ stops and reports its progress. Save an `--idempotency-key` for the import and
 reuse it with the same file and pool within 24 hours to recover the same batch
 outcomes on retry.
 
-`license-keys reveal` and `rotate-key` print the full key. Keep their output
-private. MCP requires confirmation for both. Use the `keys` array and explicit
-seller authorization to add pool keys through MCP. Anonymous activation and
-release through MCP require `--allow-live` on the server and `live: true` on the
-call because the CLI cannot verify the product's environment.
+`license-keys reveal` prints the full key. Keep its output private.
+`license-keys rotate-key` hides the new key unless you pass `--reveal`.
+MCP requires confirmation for both. Use the `keys` array and explicit
+seller authorization to add pool keys through MCP. For anonymous validation,
+activation, or release, start the MCP server with `--allow-live` and pass
+`live: true` on the call.
 
 ## Request flags
 
@@ -293,7 +296,7 @@ flint listen --forward-to http://localhost:8080/webhooks/flint
 
 The managed endpoint stays registered after the listener exits so its ID remains stable. Flint delivers this endpoint's events only through the listener stream, so it has no deliveries of its own. Delete it with `flint webhook-endpoints delete whep_... --confirm` when you no longer need it. The next listener run creates a new one. Pass `--webhook-endpoint-id whep_...` to test an existing sandbox JWT endpoint's subscriptions; the CLI never modifies endpoints passed by flag.
 
-Without `--forward-to`, `listen` prints events as before. `--forward-to` accepts localhost, loopback IPs, and `host.docker.internal`. Signed frames stay in memory and are never printed or saved. The local `--webhook-secret`, `--print-secret`, and `FLINT_WEBHOOK_SECRET` signing path is retired; remove those flags and configure your receiver for its registered endpoint's default JWT verification.
+Without `--forward-to`, `listen` prints events with secrets hidden by default. `--forward-to` accepts localhost, loopback IPs, and `host.docker.internal`. Signed frames stay in memory and are never printed or saved. The local `--webhook-secret`, `--print-secret`, and `FLINT_WEBHOOK_SECRET` signing path is retired; remove those flags and configure your receiver for its registered endpoint's default JWT verification.
 
 `listen --event-type` accepts repeated flags and comma-separated values, including newer server event names. The listener record returns `event_type` as an array, plus `webhook_endpoint_id`, `webhook_endpoint_source` (`created`, `reused`, or `flag`), and `issuer` when forwarding. Without an explicit filter, forwarding follows the endpoint's enabled events. Explicit types must be enabled on that endpoint. Filters over 50 types run only on the client. Signing refusals for individual events emit `skipped` records and advance the cursor; skips do not count toward `--max-events`. The checkpoint includes `skipped`. Local delivery is at-least-once, so handlers should deduplicate by webhook event ID. Transport errors, timeouts, 429 and 5xx receive up to three delivery attempts with 1-second and 2-second delays, extended by `Retry-After` when present. Each delivery attempt requests a fresh signed frame; expired frames are re-signed before forwarding. Signing retries transient API failures with backoff until the listener stops. Signing throttles honor `Retry-After-Ms` when present and fall back to `Retry-After`. A `409 LIMIT_REACHED` stops the listener and reports `resets_at` so you can resume after the daily quota resets. Receiver response bodies are omitted from diagnostics because they may echo signed data.
 
@@ -305,7 +308,7 @@ Create a webhook endpoint with JWT signing (the default):
 flint webhook-endpoints create --url https://example.com/webhooks/flint --enabled-events payment_intent.succeeded --signing-methods jwt
 ```
 
-Repeat `--signing-methods` to select `jwt`, `hmac`, or both. JWT deliveries carry `Authorization: Bearer <token>`; verify the token with [Flint's JWKS](https://api.withflintpay.com/.well-known/jwks.json), including its issuer, endpoint audience, expiry, and raw body hash. Creation returns `secret` only when `hmac` is included; save it if present. `webhook-endpoints update --signing-methods ... --expected-version N` replaces the set; omitting the flag leaves it unchanged. Removing `hmac` deletes shared secrets. Adding `hmac` without an issued secret returns `409 ACTION_NOT_ALLOWED` with reason `secret_not_issued` (param `signing_methods`); run `flint webhook-endpoints rotate-secret whep_... --confirm` to issue the first secret and enable `hmac`.
+Repeat `--signing-methods` to select `jwt`, `hmac`, or both. JWT deliveries carry `Authorization: Bearer <token>`; verify the token with [Flint's JWKS](https://api.withflintpay.com/.well-known/jwks.json), including its issuer, endpoint audience, expiry, and raw body hash. Creation returns `secret` only when `hmac` is included. Flint saves it in a private file by default. `webhook-endpoints update --signing-methods ... --expected-version N` replaces the set; omitting the flag leaves it unchanged. Removing `hmac` deletes shared secrets. Adding `hmac` without an issued secret returns `409 ACTION_NOT_ALLOWED` with reason `secret_not_issued` (param `signing_methods`); run `flint webhook-endpoints rotate-secret whep_... --confirm` to issue the first secret and enable `hmac`.
 
 Delivery rate callbacks take the same repeatable `--signing-methods jwt|hmac` flag on `delivery-rate-callbacks create` and `delivery-rate-callbacks update`, also defaulting to `jwt`. JWT callback requests carry `Authorization: Bearer <token>` whose `aud` is the callback's `dcb_` ID. Creation returns `secret` and `key_id` only when `hmac` is included. Updating signing methods replaces the set and requires `--expected-version`, and `flint delivery-rate-callbacks rotate-secret dcb_... --confirm` issues the first secret and enables `hmac`, or rotates an existing one.
 
@@ -465,6 +468,28 @@ It does not suggest resource IDs or history values. Reload after upgrading Flint
 
 ## Scripts and agents
 
+### Read or save secrets
+
+Flint shows `[REDACTED]` for secrets in human, JSON, and NDJSON output. This applies before `--select` and `--jq` run. Checkout URLs, public invoice URLs, access links, exchange payment links, and payment action links stay visible. Share them only with the intended recipient.
+
+Flint saves one-time API keys, sandbox keys, webhook and callback signing secrets, partner app client secrets, and gift card codes in a new file under `secrets/` in the Flint config directory. It prints the path on stderr, even with `--quiet`. Short-lived tokens, payment client secrets, upload targets, and values you can read again stay hidden without an automatic file.
+
+To save all hidden fields to a new file in a directory you control, use `--secrets-file`. To capture a secret directly, add `--reveal` to `--field`. Choose one of these examples for a sandbox key.
+
+```sh
+flint api-keys create --name ci --access read_only --confirm --secrets-file ./ci-key.json
+```
+
+```sh
+key=$(flint api-keys create --name ci --access read_only --confirm --reveal --field secret_key)
+```
+
+Flint checks the file before sending the request. It refuses existing files and symbolic links. On Unix, the file has mode `0600` and the automatic directory has mode `0700`. Each JSON record has `operation`, `resource_id`, `created_at` (UTC), and `fields` keyed by JSON Pointer, such as `/data/secret_key`. Streams can write one record per line. Move secrets to your secret store and delete the file. If a write fails after Flint issues a one-time secret, the CLI warns you and prints that secret on stderr so you can recover it. Keep stderr private.
+
+Without `--reveal`, Flint rejects `--field` for a hidden field before sending the request. With `--reveal`, Flint skips the automatic file. `flint auth token` and `flint license-keys reveal` still print the requested credential. To download an invoice PDF, use `--save-to invoice.pdf` or pass `--reveal --save-to -` to pipe the bytes.
+
+### Work with lists and fields
+
 Lists return one page. Check `next_page_token`; it is omitted when no more pages remain. Pass it with `--page-token TOKEN`, use `--all` for every page, or `--limit N` to collect up to N resources automatically. `--limit` requests `min(remaining, 100)` items on each page and preserves the exact continuation token. If a server returns more items than requested, the CLI truncates the result and omits the token to avoid skipping resources.
 
 Use `--output ndjson` on paginated list commands to print one resource per line as each page arrives, without an envelope or collection array. Timeline output prints individual `data.entries`. It fetches one page by default; add `--all` or `--limit N` to fetch more. Continuation tokens are never printed in this mode. `--select` chooses resource fields on each page; `--jq`, `--field`, and `--wait-for` are rejected. Errors use the normal JSON error shape on stderr and a nonzero exit code; resources already printed remain on stdout if a later page fails.
@@ -504,7 +529,7 @@ Operation IDs follow CLI commands, such as `orders.list` and `delivery-quotes.cr
 
 Successful results contain one compact JSON text block and, when needed, one notes block with the environment, notes, and warnings. No result is duplicated in `structuredContent`. Reads have a 49,152-byte cap; narrow larger results with `select`, filters, or a smaller `page_size`. MCP lists default to 10 items per page. `all: true` stops fetching as soon as the projected result exceeds the limit. Completed writes return their result with a warning if oversized.
 
-MCP masks credentials in read and write results, including API keys, client secrets, webhook signing secrets, and bearer links. An API key result still includes its ID and a masked prefix. When a result contains a secret, the notes show the path to a private JSON file on the machine running Flint (mode `0600` on Unix). Open the file yourself, move the values to the intended destination, and delete the file when you are done. Keys in the JSON file are pointers to fields in the original response. Invoice PDF downloads use the same private handoff and save directly as PDFs.
+MCP accepts neither `--reveal` nor `--secrets-file`. It masks credentials in read and write results, including API keys, client secrets, webhook signing secrets, and bearer links. An API key result still includes its ID and a masked prefix. When a result contains a secret, the notes show the path to a private JSON file on the machine running Flint (mode `0600` on Unix). Open the file yourself, move the values to the intended destination, and delete the file when you are done. Keys in the JSON file are pointers to fields in the original response. Invoice PDF downloads use the same private handoff and save directly as PDFs.
 
 `select` paths start inside each resource and are checked before sending. Array paths such as `line_items.name` and `line_items.quantity` select those fields from every item. Missing fields are omitted with a warning, including guidance to pass `arguments.expand` for unexpanded relationships. Explicit null values are preserved. Selected writes retain the resource's ID and status.
 
@@ -536,9 +561,9 @@ Cursor and other clients that use `mcpServers`:
 - `--read-only` removes the write tool and refuses writes, including direct calls.
 - Discovery waits for a bounded startup permission lookup. Search and describe report `permission_check.status` as `pass`, `fail`, or `unknown`, and include `missing_scopes` when known. Guard mismatches provide a user-owned action to correct the intended target or credential and restart the server.
 - Credential class restricts discovery and calls. A merchant API key cannot reach buyer-session operations; a partner access token reaches only install-scoped operations. Raw `api`, `help_search`, and `schema_*` tools are removed.
-- `--allow-live` permits live credentials; each live call must also carry `live: true`. The server's profile, merchant, sandbox, mode, credential, and timeout are fixed at startup. If the saved context, profile selection, guards, or credential changes, the next tool call fails with `MCP_CONTEXT_CHANGED`; restart `flint mcp serve` to use the new selection. OAuth tokens can refresh within the same browser session and pinned context. Revoked sessions and unavailable contexts fail instead of selecting another context.
+- For live or unverified environments, start the server with `--allow-live` and include `live: true` on each read and write. The server's profile, merchant, sandbox, mode, credential, and timeout are fixed at startup. If the saved context, profile selection, guards, or credential changes, the next tool call fails with `MCP_CONTEXT_CHANGED`; restart `flint mcp serve` to use the new selection. OAuth tokens can refresh within the same browser session and pinned context. Revoked sessions and unavailable contexts fail instead of selecting another context.
 
-Use `dry_run: true` to validate a write without sending the write request. The prepared request includes an `effect` with its confirmation rule, resource IDs, and formatted amounts. For amounts omitted from refunds, invoices, order payments, and payout cancellations, MCP reads the relevant resources before showing the dry run or live approval. The summary names the affected customer and invoice recipient when available. Amounts are labeled as a current snapshot, an upper bound, or a subtotal. When the credential cannot read the resource, live reads are disabled, or Flint must calculate a new invoice's catalog pricing and tax, the effect explicitly says the final amount is unresolved. These reads do not reserve an amount; Flint resolves it when executing. Dry runs need neither `confirm` nor live acknowledgement. Required idempotency keys are checked on dry runs too. Reuse the same key when retrying an uncertain write. Sensitive or irreversible operations need `confirm: true` in every environment, including sandbox refunds. In sandbox the agent confirms after checking the effect; the server never asks the user. In live or unverified environments, `confirm: true` also asks the user through MCP elicitation. Only an accepted approval runs the request. Without elicitation, `CONFIRMATION_NEEDS_USER` supplies an exact terminal command using the same request and idempotency key. Run it with the same credential this server uses and from the same project directory; the command omits `--confirm` so the terminal prompts. `--allow-destructive` permits agent confirmation in live or unverified environments; it does not change sandbox gating.
+Use `dry_run: true` to validate a write without sending the write request. The prepared request includes an `effect` with its confirmation rule, resource IDs, and formatted amounts. For amounts omitted from refunds, invoices, order payments, and payout cancellations, MCP reads the relevant resources before showing the dry run or live approval. The summary names the affected customer and invoice recipient when available. Amounts are labeled as a current snapshot, an upper bound, or a subtotal. When the credential cannot read the resource, live reads are disabled, or Flint must calculate a new invoice's catalog pricing and tax, the effect explicitly says the final amount is unresolved. These reads do not reserve an amount; Flint resolves it when executing. Dry runs need neither `confirm` nor live acknowledgement. When Flint can't verify the environment, amount lookups still require both live controls. Required idempotency keys are checked on dry runs too. Reuse the same key when retrying an uncertain write. Sensitive or irreversible operations need `confirm: true` in every environment, including sandbox refunds. In sandbox the agent confirms after checking the effect; the server never asks the user. In live or unverified environments, `confirm: true` also asks the user through MCP elicitation. Only an accepted approval runs the request. Without elicitation, `CONFIRMATION_NEEDS_USER` supplies an exact terminal command using the same request and idempotency key. Run it with the same credential this server uses and from the same project directory; the command omits `--confirm` so the terminal prompts. `--allow-destructive` permits agent confirmation in live or unverified environments; it does not change sandbox gating.
 
 | Environment | Reads and ungated writes | Sensitive or irreversible writes |
 |---|---|---|
@@ -548,7 +573,7 @@ Use `dry_run: true` to validate a write without sending the write request. The p
 | Live, `--allow-destructive` | Require `--allow-live` and per-call `live: true` | Also require `confirm: true` |
 | Read-only server | Reads run under the environment rules | All writes are unavailable, including dry runs |
 
-Unverified credentials follow live confirmation rules, without the verified-live access checks. Local operations such as `history.clear` count as sandbox.
+The live rows also apply when Flint can't verify the environment, including calls with partner tokens. Local operations such as `history.clear` count as sandbox.
 
 Local commands are operations reached through read or write, including `version`, read-only `doctor`, `history`, `history.clear`, and sandbox-only `trigger`. Trigger waits are capped at 60 seconds. Agents cannot change credential stores, update config, or log out through MCP.
 

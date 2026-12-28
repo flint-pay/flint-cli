@@ -34,7 +34,7 @@ func TestSaveToDashWritesRawFileToStdout(t *testing.T) {
 	app, stdout, stderr := testApp(t, pdfDownloadServer(t, pdf).URL)
 	for _, output := range []string{"human", "json"} {
 		stdout.Reset()
-		if exit := app.Run([]string{"invoices", "pdf", "get", "inv_test", "--save-to", "-", "--output", output}); exit != ExitOK || stderr.Len() != 0 {
+		if exit := app.Run([]string{"invoices", "pdf", "get", "inv_test", "--save-to", "-", "--reveal", "--output", output}); exit != ExitOK || stderr.Len() != 0 {
 			t.Fatalf("%s exit=%d stderr=%s", output, exit, stderr)
 		}
 		if !bytes.Equal(stdout.Bytes(), pdf) {

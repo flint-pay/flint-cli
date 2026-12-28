@@ -123,7 +123,7 @@ func TestPartnerMissingMerchantGuidance(t *testing.T) {
 	if lookupPathValue(envelope, "error.message") != "Flint-Merchant-Id is required with an app-level partner app token." || !strings.Contains(fmt.Sprint(lookupPathValue(envelope, "cli.guidance")), "Pass --merchant") {
 		t.Fatal(envelope)
 	}
-	result := mcpCall(t, app, defaultOptions(), "flint_read", map[string]any{"operation": "orders.list"})
+	result := mcpCall(t, app, mcpServeOptions(t, "--allow-live"), "flint_read", map[string]any{"operation": "orders.list", "live": true})
 	if result["isError"] != true || !strings.Contains(mcpResultText(result), "merchant: <mer_id>") {
 		t.Fatal(mcpResultText(result))
 	}
@@ -142,13 +142,13 @@ func TestPartnerMCPSelection(t *testing.T) {
 			}))
 			defer server.Close()
 			app, _, _ := partnerTestApp(t, server.URL)
-			flags := []string{"--sandbox", "test_target"}
+			flags := []string{"--sandbox", "test_target", "--allow-live"}
 			if pinned {
 				flags = append(flags, "--merchant", "mer_target")
 			}
 			opts := mcpServeOptions(t, flags...)
 			tool := "flint_read"
-			input := map[string]any{"operation": "merchant.get", "merchant": "mer_target"}
+			input := map[string]any{"operation": "merchant.get", "merchant": "mer_target", "live": true}
 			result := mcpCall(t, app, opts, tool, input)
 			if result["isError"] == true || len(targets) != 1 || targets[0] != "mer_target" {
 				t.Fatalf("targets=%v result=%s", targets, mcpResultText(result))
@@ -281,11 +281,59 @@ func TestPartnerMCPDryRunKeepsAmountLookup(t *testing.T) {
 		}
 		return outcomeResponse(200, "req_order", `{"data":`+effectOrder+`}`), nil
 	})}
-	result := mcpCall(t, app, defaultOptions(), "flint_write", map[string]any{
-		"operation": "refunds.create", "merchant": "mer_target", "dry_run": true, "idempotency_key": "refund-preview",
+	result := mcpCall(t, app, mcpServeOptions(t, "--allow-live"), "flint_write", map[string]any{
+		"operation": "refunds.create", "merchant": "mer_target", "dry_run": true, "live": true, "idempotency_key": "refund-preview",
 		"arguments": map[string]any{"refund_type": "full", "order_id": "ord_effect"},
 	})
 	if result["isError"] == true || !strings.Contains(mcpResultText(result), "58.00 USD") {
 		t.Fatal(mcpResultText(result))
+	}
+}
+
+func TestPartnerMCPRequiresBothLiveControls(t *testing.T) {
+	for _, write := range []bool{false, true} {
+		t.Run(fmt.Sprint(write), func(t *testing.T) {
+			app, _, _ := partnerTestApp(t, "http://127.0.0.1:1")
+			calls := 0
+			app.HTTPClient = &http.Client{Transport: listenRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				calls++
+				return outcomeResponse(200, "req_merchant", `{"data":{"merchant_id":"mer_target"}}`), nil
+			})}
+			tool := "flint_read"
+			args := map[string]any{"operation": "merchant.get", "merchant": "mer_target"}
+			if write {
+				tool = "flint_write"
+				args["operation"] = "refunds.create"
+				args["arguments"] = map[string]any{"order_id": "ord_fixture", "refund_type": "full"}
+				args["idempotency_key"] = "refund-fixture"
+				args["confirm"] = true
+			}
+			for _, tc := range []struct {
+				server, call bool
+				code         string
+			}{
+				{false, false, "LIVE_ACCESS_DISABLED"},
+				{false, true, "INVALID_REQUEST"}, // The server does not expose the live control.
+				{true, false, "LIVE_ACKNOWLEDGEMENT_REQUIRED"},
+				{true, true, ""},
+			} {
+				flags := []string{"--allow-destructive"}
+				if tc.server {
+					flags = append(flags, "--allow-live")
+				}
+				delete(args, "live")
+				if tc.call {
+					args["live"] = true
+				}
+				result := mcpCall(t, app, mcpServeOptions(t, flags...), tool, args)
+				if tc.code != "" {
+					if calls != 0 || result["isError"] != true || lookupPathValue(mcpErrorJSON(t, result), "error.code") != tc.code {
+						t.Errorf("calls=%d want=%s result=%s", calls, tc.code, mcpResultText(result))
+					}
+				} else if calls != 1 || result["isError"] == true {
+					t.Errorf("calls=%d result=%s", calls, mcpResultText(result))
+				}
+			}
+		})
 	}
 }

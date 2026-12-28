@@ -13,6 +13,26 @@ flint customers get "$customer_id"
 
 Run `flint history` to find a recent ID or `flint history --clear --confirm` to clear the list.
 
+## Update scripts that read secrets
+
+If a script reads a secret with `--field`, add `--reveal`. Without it, Flint refuses the command before sending a request. For example, to capture a new sandbox key, run the command in a private shell with tracing off.
+
+```sh
+key=$(flint api-keys create --name ci --access read_only --confirm --reveal --field secret_key)
+```
+
+To keep the key out of stdout, choose a new file instead. The key is in `.fields["/data/secret_key"]`.
+
+```sh
+flint api-keys create --name ci --access read_only --confirm --secrets-file ./ci-key.json
+```
+
+- Human, JSON, NDJSON, `--select`, and `--jq` output now show `[REDACTED]` for hidden values. Checkout, invoice, access, exchange payment, and payment action links stay visible.
+- With neither flag, Flint saves one-time keys, signing secrets, partner app client secrets, and gift card codes in a new private file under `secrets/` in the Flint config directory. The path goes to stderr. If saving fails after issuance, stderr includes the one-time secret and a warning. Keep logs private.
+- `--secrets-file PATH` also saves hidden fields such as customer session tokens, payment client secrets, and upload targets. Flint checks the destination first and refuses existing files and symbolic links. It removes the reservation if the request fails or returns no secrets. Move the values to your secret store, then delete the file.
+- `flint auth token` and `flint license-keys reveal` still print the credential. Add `--reveal` to `license-keys rotate-key` to print the rotated key. For invoice PDFs, pass `--save-to invoice.pdf` to save a copy or `--reveal --save-to -` to pipe it.
+- `flint listen` hides secrets in displayed events. Forwarded webhook bodies and signatures stay unchanged.
+
 ## Acknowledge live access on every command
 
 Add `--live` to each live read and write, including raw API calls. This applies to API keys, browser logins, and workload identities. Selecting a live context sets the target. You still need the flag for each command, even if a project file or environment variable selects the credential.
@@ -30,6 +50,16 @@ flint orders list --merchant mer_123 --sandbox test_123 --live
 ```
 
 Omit `--live` for a verified sandbox credential. Commands such as `flint logout`, `flint version`, and `flint doctor` need no live acknowledgement.
+
+### Calls without a credential
+
+Pass `--live` for `license-keys validate`, `license-key-activations create`, and `license-key-activations release` when you omit the credential. The first product ID picks the environment. Also pass `--live` for `customer-sessions refresh`, where the refresh token picks the session. These rules apply to raw `flint api` calls too.
+
+The following public routes keep their existing rules.
+
+- `openapi get` returns the public API description. Demo session creation and reset use isolated demo data.
+- Onboarding start and email verification set up a new account. OAuth device authorization, reauthorization, contexts, token exchange, and revocation handle sign-in. The partner authorization preview describes the consent request. Authorization with `mode=live` still needs `--live`.
+- Public shop, listing, and payment link reads show the published offer. Shop and payment link resolution start buyer checkout from that offer.
 
 ### When you can omit `--live` with a live credential
 
@@ -69,4 +99,4 @@ Put execution controls alongside `operation`. Keep the API inputs inside `argume
 {"name":"flint_write","arguments":{"operation":"refunds.create","arguments":{"order_id":"ord_123","refund_type":"full"},"idempotency_key":"refund-ord-123-1","dry_run":true}}
 ```
 
-The MCP server keeps its own live controls. Start it with `flint mcp serve --allow-live` and pass `live: true` on each live call. Approval and masking rules still apply. With `--read-only`, the server omits `flint_write` and refuses write operations.
+The MCP server keeps its own live controls. Start it with `flint mcp serve --allow-live` and pass `live: true` on each live read and write. Use both controls whenever Flint can't verify the environment, including calls with a partner token. MCP still masks secrets, including shareable links. Neither terminal flag is available through MCP. With `--read-only`, the server omits `flint_write` and refuses write operations.
