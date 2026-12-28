@@ -486,7 +486,7 @@ key=$(flint api-keys create --name ci --access read_only --confirm --reveal --fi
 
 Flint checks the file before sending the request. It refuses existing files and symbolic links. On Unix, the file has mode `0600` and the automatic directory has mode `0700`. Each JSON record has `operation`, `resource_id`, `created_at` (UTC), and `fields` keyed by JSON Pointer, such as `/data/secret_key`. Streams can write one record per line. Move secrets to your secret store and delete the file. If a write fails after Flint issues a one-time secret, the CLI warns you and prints that secret on stderr so you can recover it. Keep stderr private.
 
-Without `--reveal`, Flint rejects `--field` for a hidden field before sending the request. With `--reveal`, Flint skips the automatic file. `flint auth token` and `flint license-keys reveal` still print the requested credential. To download an invoice PDF, use `--save-to invoice.pdf` or pass `--reveal --save-to -` to pipe the bytes.
+Without `--reveal`, Flint rejects `--field` for a hidden field before sending the request. With `--reveal`, Flint skips the automatic file. `flint auth token` and `flint license-keys reveal` still print the requested credential. Invoice PDFs contain the shareable invoice link. You can still use `--save-to invoice.pdf` or pipe the bytes with `--save-to -` without adding `--reveal`.
 
 ### Work with lists and fields
 

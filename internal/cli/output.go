@@ -308,7 +308,7 @@ func (a *App) writeResult(value any, cmd *Command, opts Options) *CLIError {
 		if !opts.Reveal && a.mcpGate == nil {
 			for _, v := range values {
 				if v == mcpRedacted {
-					return revealRequired("field")
+					return fieldRevealRequired()
 				}
 			}
 		}

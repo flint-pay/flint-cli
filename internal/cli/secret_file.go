@@ -22,10 +22,7 @@ func (a *App) prepareSecrets(cmd *Command, opts *Options) *CLIError {
 		return nil
 	}
 	if opts.Field != "" && !opts.Reveal && !(revealsLicenseKey(cmd) && opts.Field == "key") && maskedField(cmd, opts.Field) {
-		return revealRequired("field")
-	}
-	if invoicePDF(cmd.OperationID) && lastRawOption(*opts, "save-to") == "-" && !opts.Reveal {
-		return revealRequired("save-to")
+		return fieldRevealRequired()
 	}
 	if opts.SecretsFile == "" {
 		if opts.Reveal {
@@ -50,8 +47,8 @@ func (a *App) prepareSecrets(cmd *Command, opts *Options) *CLIError {
 	return nil
 }
 
-func revealRequired(flag string) *CLIError {
-	return usageError("REVEAL_REQUIRED", "This output contains a hidden secret. Add --reveal to print it.", flag)
+func fieldRevealRequired() *CLIError {
+	return usageError("REVEAL_REQUIRED", "This output contains a hidden secret. Add --reveal to print it.", "field")
 }
 
 func (a *App) reserveSecrets(path string) (*secretFile, error) {
@@ -231,8 +228,4 @@ func (a *App) terminalResponse(cmd *Command, opts Options, value any) any {
 
 func revealsLicenseKey(cmd *Command) bool {
 	return cmd.OperationID == "revealLicenseKey" && cmd.CanonicalName != "api"
-}
-
-func invoicePDF(id string) bool {
-	return id == "getInvoicePDF" || id == "getMeInvoicePDF"
 }

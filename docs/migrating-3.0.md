@@ -30,7 +30,7 @@ flint api-keys create --name ci --access read_only --confirm --secrets-file ./ci
 - Human, JSON, NDJSON, `--select`, and `--jq` output now show `[REDACTED]` for hidden values. Checkout, invoice, access, exchange payment, and payment action links stay visible.
 - With neither flag, Flint saves one-time keys, signing secrets, partner app client secrets, and gift card codes in a new private file under `secrets/` in the Flint config directory. The path goes to stderr. If saving fails after issuance, stderr includes the one-time secret and a warning. Keep logs private.
 - `--secrets-file PATH` also saves hidden fields such as customer session tokens, payment client secrets, and upload targets. Flint checks the destination first and refuses existing files and symbolic links. It removes the reservation if the request fails or returns no secrets. Move the values to your secret store, then delete the file.
-- `flint auth token` and `flint license-keys reveal` still print the credential. Add `--reveal` to `license-keys rotate-key` to print the rotated key. For invoice PDFs, pass `--save-to invoice.pdf` to save a copy or `--reveal --save-to -` to pipe it.
+- `flint auth token` and `flint license-keys reveal` still print the credential. Add `--reveal` to `license-keys rotate-key` to print the rotated key. Invoice PDF output stays the same. Use `--save-to invoice.pdf` to save a copy or `--save-to -` to pipe it without `--reveal`.
 - `flint listen` hides secrets in displayed events. Forwarded webhook bodies and signatures stay unchanged.
 
 ## Acknowledge live access on every command

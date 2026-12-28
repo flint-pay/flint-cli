@@ -131,12 +131,6 @@ func (a *App) executeAPI(ctx context.Context, cmd *Command, opts Options, resolv
 	if e != nil {
 		return nil, e
 	}
-	if values := opts.Raw["save-to"]; len(values) > 0 {
-		if opts.secrets != nil {
-			a.terminalResponse(cmd, opts, resp.Value)
-		}
-		return a.saveDownload(resp.Value, values[len(values)-1])
-	}
 	resp.Value = a.terminalResponse(cmd, opts, resp.Value)
 	if opts.Open && opts.Output == "human" && !opts.NoInput && a.IsTTY() {
 		if target, ok := firstStringAt(resp.Value, "data.url", "data.checkout_session.url", "data.checkout_session.checkout_url"); ok {
@@ -149,9 +143,12 @@ func (a *App) executeAPI(ctx context.Context, cmd *Command, opts Options, resolv
 			}
 		}
 	}
+	if values := opts.Raw["save-to"]; len(values) > 0 {
+		return a.saveDownload(resp.Value, values[len(values)-1])
+	}
 	// Human download commands act like file downloads when piped or redirected.
 	// Explicit JSON output and MCP keep their structured base64 envelope.
-	if (!invoicePDF(cmd.OperationID) || opts.Reveal) && cmd.ResponseMediaType != "" && cmd.ResponseMediaType != "application/json" && opts.Output == "human" && opts.Field == "" && opts.JQ == "" && len(opts.Select) == 0 && mcpSessionFrom(a.commandContext()) == nil {
+	if cmd.ResponseMediaType != "" && cmd.ResponseMediaType != "application/json" && opts.Output == "human" && opts.Field == "" && opts.JQ == "" && len(opts.Select) == 0 && mcpSessionFrom(a.commandContext()) == nil {
 		file, ok := a.Stdout.(interface{ Fd() uintptr })
 		if !ok || !term.IsTerminal(int(file.Fd())) {
 			return a.saveDownload(resp.Value, "-")

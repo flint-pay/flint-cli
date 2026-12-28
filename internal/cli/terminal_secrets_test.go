@@ -87,7 +87,6 @@ func TestTerminalSecretFieldPreflight(t *testing.T) {
 		{"api", "get", "/v1/future", "--field", "new.refresh_token"},
 		{"api", "get", "/v1/files/file_test", "--field", "upload.url"},
 		{"license-keys", "rotate-key", "lk_fixture", "--field", "key"},
-		{"invoices", "pdf", "get", "inv_fixture", "--save-to", "-"},
 	} {
 		out.Reset()
 		stderr.Reset()

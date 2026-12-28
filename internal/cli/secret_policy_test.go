@@ -97,7 +97,8 @@ func TestSecretPlanAndMaskAgree(t *testing.T) {
 		{"createDisputeResponseSession", "client_session", "mask"},
 		{"createCustomerSession", "secret", "mask"},
 		{"rotateLicenseKeyKey", "key", "mask"},
-		{"getInvoicePDF", "content_base64", "mask"},
+		{"getInvoicePDF", "content_base64", "link"},
+		{"getMeInvoicePDF", "content_base64", "link"},
 		{"authorizePartnerInstall", "url", "mask"},
 	} {
 		t.Run(tc.operation+"."+tc.field, func(t *testing.T) {

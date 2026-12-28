@@ -162,7 +162,7 @@ func TestGiftCardChallengeErrorPreservesRemediation(t *testing.T) {
 				apiError["remediation"] = map[string]any{"next_actions": []any{map[string]any{
 					"action_type": "complete_gift_card_challenge",
 					"url":         "https://checkout.example.com/gift-card-challenge/opaque",
-				}}}
+				}, map[string]any{"action_type": "read", "url": "https://example.com/docs"}}}
 			}
 			calls := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -191,7 +191,7 @@ func TestGiftCardChallengeErrorPreservesRemediation(t *testing.T) {
 				t.Fatalf("key missing from challenge error: %s", out)
 			}
 			delete(actual, "details")
-			// Keep the action and retry policy, but hide its bearer URL.
+			// Only the gift card challenge URL is private. Keep the read URL intact.
 			if reason != "page_origin_required" {
 				lookupPathValue(apiError, "remediation.next_actions.0").(map[string]any)["url"] = mcpRedacted
 			}

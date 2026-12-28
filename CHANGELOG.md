@@ -4,7 +4,7 @@
 
 See [Migrating to 3.0.0](docs/migrating-3.0.md) for script and MCP examples.
 
-- **Breaking** Flint hides response secrets by default and saves one-time secrets in a private file. Use `--secrets-file PATH` to choose a new file or `--reveal --field secret_key` to read a key directly. Checkout, invoice, access, exchange payment, and payment action links stay visible.
+- **Breaking** Flint hides response secrets by default and saves one-time secrets in a private file. Use `--secrets-file PATH` to choose a new file or `--reveal --field secret_key` to read a key directly. Checkout, invoice, access, exchange payment, and payment action links stay visible. You can still pipe invoice PDFs with `--save-to -`.
 - **Breaking** Pass `--live` for customer session refresh and for license validation, activation, or release without a credential. When Flint can't verify an environment, MCP reads and writes require both `--allow-live` and `live: true`.
 - **Breaking** Pass resource IDs directly. If you use `@last` or `@last.<prefix>` in ID arguments, ID flags, or MCP path and query inputs, Flint stops before sending a request. As in 2.0.0, Flint sends them as plain text in `--input` JSON, MCP body fields, and raw `flint api` paths. You can still list and clear history.
 - **Breaking** Pass `--live` on every command that reads or changes live merchant data, even with a saved live context. Tokens whose environment Flint can't verify also require `--live`.
