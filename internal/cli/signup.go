@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"sort"
 	"strings"
 )
 
@@ -142,24 +141,18 @@ func (a *App) runSignup(opts Options) int {
 	if e != nil {
 		return a.fail(e, opts)
 	}
-	baseURL, email := pending.BaseURL, pending.Email
+	baseURL := pending.BaseURL
 	sessionToken, ok := firstStringAt(verify.Value, "data.onboarding_session_token")
 	if !ok {
 		return a.fail(invalidResponseError("INVALID_SIGNUP_RESPONSE", "Flint did not return an onboarding session token.", nil), opts)
 	}
-	// Current verify responses identify the default sandbox directly. Older
-	// servers expose it through onboarding state and readiness actions.
+	// A resumed session may only have the token. Look up its sandbox without
+	// advancing merchant onboarding, which is separate from key issuance.
 	state := verify
 	if sandboxID, _ := firstStringAt(state.Value, "data.default_sandbox_id"); sandboxID == "" {
 		state, e = a.doSignupRequest(baseURL, sessionToken, http.MethodGet, "/v1/onboarding/state", nil, "", opts)
 		if e != nil {
 			return a.fail(e, opts)
-		}
-		if _, legacy := lookupPath(state.Value, "data.can_issue_api_key"); legacy {
-			state, e = a.advanceSignupUntilKeyAvailable(baseURL, sessionToken, state, reader, email, mergeSignupInputs(opts, pending.Inputs))
-			if e != nil {
-				return a.fail(e, opts)
-			}
 		}
 	}
 
@@ -327,240 +320,7 @@ func signupOnboardingSummary(value any) map[string]any {
 			summary[field] = fact
 		}
 	}
-	if fact, ok := valueAt(value, "data.can_issue_api_key").(bool); ok {
-		summary["can_issue_api_key"] = fact
-	}
 	return summary
-}
-
-func (a *App) advanceSignupUntilKeyAvailable(baseURL, sessionToken string, state *apiResponse, reader *bufio.Reader, email string, opts Options) (*apiResponse, *CLIError) {
-	seenSteps := map[string]struct{}{}
-	for {
-		canIssue, _ := lookupPath(state.Value, "data.can_issue_api_key")
-		if canIssue == true {
-			return state, nil
-		}
-		step, ok := valueAt(state.Value, "data.next_step").(map[string]any)
-		if !ok || len(step) == 0 {
-			return nil, signupStateError(
-				"SIGNUP_KEY_NOT_AVAILABLE",
-				"Flint did not make the initial sandbox API key available or return a next onboarding step.",
-				state,
-			)
-		}
-		endpoint, issueKey, stepErr := signupStepEndpoint(baseURL, step, state)
-		if stepErr != nil {
-			return nil, stepErr
-		}
-		if issueKey {
-			return state, nil
-		}
-		stepKey := signupStepKey(step, endpoint)
-		if _, repeated := seenSteps[stepKey]; repeated {
-			return nil, signupStateError(
-				"SIGNUP_ONBOARDING_STALLED",
-				"Flint returned the same machine onboarding step after it was submitted.",
-				state,
-			)
-		}
-		seenSteps[stepKey] = struct{}{}
-		body, bodyErr := a.signupAdvanceBody(reader, opts, email, step)
-		if bodyErr != nil {
-			return nil, bodyErr
-		}
-		idempotencyKey, err := newIdempotencyKey()
-		if err != nil {
-			return nil, networkError("IDEMPOTENCY_KEY_GENERATION_FAILED", "Could not generate an idempotency key for onboarding.", err)
-		}
-		state, bodyErr = a.doSignupRequest(baseURL, sessionToken, http.MethodPost, endpoint, body, idempotencyKey, opts)
-		if bodyErr != nil {
-			return nil, bodyErr
-		}
-	}
-}
-
-// signupOnboardingAdvancePath is where every integrator-owned
-// advance_onboarding action is submitted.
-const signupOnboardingAdvancePath = "/v1/onboarding/advance"
-
-// signupStepEndpoint decides what signup does with the onboarding next step.
-// It returns the endpoint to submit an automatable step to, or issueKey when
-// the step is to create the initial API key.
-//
-// Flint describes the step as a readiness action (action_type and owner).
-// Servers that predate that shape send code, machine_completable,
-// submit_method, and submit_endpoint instead; those are still honored when
-// action_type is absent.
-func signupStepEndpoint(baseURL string, step map[string]any, state *apiResponse) (endpoint string, issueKey bool, err *CLIError) {
-	actionType, _ := step["action_type"].(string)
-	actionType = strings.TrimSpace(actionType)
-	if actionType == "" {
-		return signupLegacyStepEndpoint(baseURL, step, state)
-	}
-	owner, _ := step["owner"].(string)
-	if owner = strings.TrimSpace(owner); owner != "" && owner != "integrator" {
-		return "", false, signupHumanActionRequired(state)
-	}
-	switch actionType {
-	case "advance_onboarding":
-		return signupOnboardingAdvancePath, false, nil
-	case "create_api_key":
-		return "", true, nil
-	default:
-		// create_merchant_account_session needs the account owner in embedded
-		// onboarding. Any other action is one this CLI cannot complete.
-		return "", false, signupHumanActionRequired(state)
-	}
-}
-
-func signupLegacyStepEndpoint(baseURL string, step map[string]any, state *apiResponse) (string, bool, *CLIError) {
-	if code, _ := step["code"].(string); strings.TrimSpace(code) == "create_api_key" {
-		return "", true, nil
-	}
-	machineCompletable, _ := step["machine_completable"].(bool)
-	if !machineCompletable {
-		return "", false, signupHumanActionRequired(state)
-	}
-	method, _ := step["submit_method"].(string)
-	if method == "" {
-		method = http.MethodPost
-	}
-	if !strings.EqualFold(method, http.MethodPost) {
-		return "", false, signupStateError("INVALID_SIGNUP_RESPONSE", "Flint returned an unsupported onboarding step method.", state)
-	}
-	rawEndpoint, _ := step["submit_endpoint"].(string)
-	endpoint, endpointErr := signupPublicEndpoint(baseURL, rawEndpoint)
-	if endpointErr != nil {
-		return "", false, invalidResponseError("INVALID_SIGNUP_RESPONSE", endpointErr.Error(), endpointErr)
-	}
-	return endpoint, false, nil
-}
-
-func signupHumanActionRequired(state *apiResponse) *CLIError {
-	return signupStateError(
-		"SIGNUP_HUMAN_ACTION_REQUIRED",
-		"Initial key issuance is blocked on a human onboarding action. Complete the returned onboarding step, then retry signup.",
-		state,
-	)
-}
-
-// signupStepKey identifies a submitted step so signup can stop when Flint
-// returns it again unchanged. Readiness actions reuse advance_onboarding for
-// every profile step, so the fields it asks for are part of the identity.
-func signupStepKey(step map[string]any, endpoint string) string {
-	name, _ := step["action_type"].(string)
-	if strings.TrimSpace(name) == "" {
-		name, _ = step["code"].(string)
-	}
-	fields := []string{}
-	if values, ok := step["required_fields"].([]any); ok {
-		for _, raw := range values {
-			if field, ok := raw.(string); ok {
-				fields = append(fields, strings.TrimSpace(field))
-			}
-		}
-	}
-	sort.Strings(fields)
-	return strings.TrimSpace(name) + "|" + endpoint + "|" + strings.Join(fields, ",")
-}
-
-func signupStateError(code, message string, state *apiResponse) *CLIError {
-	err := configError(code, message, nil)
-	if state != nil {
-		err.Details = map[string]any{
-			"onboarding": valueAt(state.Value, "data"),
-			"next_step":  valueAt(state.Value, "data.next_step"),
-		}
-	}
-	return err
-}
-
-func signupPublicEndpoint(baseURL, raw string) (string, error) {
-	raw = strings.TrimSpace(raw)
-	if strings.HasPrefix(raw, "/v1/") || raw == "/v1" {
-		return raw, nil
-	}
-	endpoint, err := url.Parse(raw)
-	if err != nil || !endpoint.IsAbs() || endpoint.User != nil || endpoint.Fragment != "" {
-		return "", fmt.Errorf("onboarding submit_endpoint must be a documented /v1 API URL")
-	}
-	base, err := url.Parse(baseURL)
-	if err != nil || !strings.EqualFold(endpoint.Scheme, base.Scheme) || !strings.EqualFold(endpoint.Host, base.Host) {
-		return "", fmt.Errorf("onboarding submit_endpoint must use the configured Flint API origin")
-	}
-	if !strings.HasPrefix(endpoint.Path, "/v1/") && endpoint.Path != "/v1" {
-		return "", fmt.Errorf("onboarding submit_endpoint must be a documented /v1 API URL")
-	}
-	return endpoint.RequestURI(), nil
-}
-
-func (a *App) signupAdvanceBody(reader *bufio.Reader, opts Options, email string, step map[string]any) ([]byte, *CLIError) {
-	required := map[string]bool{}
-	if values, ok := step["required_fields"].([]any); ok {
-		for _, raw := range values {
-			if field, ok := raw.(string); ok {
-				required[strings.TrimSpace(field)] = true
-			}
-		}
-	}
-	body := map[string]any{}
-	profile := map[string]any{}
-	fields := []struct {
-		Field string
-		Flag  string
-		Label string
-	}{
-		{Field: "website_url", Flag: "website-url", Label: "Business website URL"},
-		{Field: "support_email", Flag: "support-email", Label: "Support email"},
-		{Field: "support_phone", Flag: "support-phone", Label: "Support phone"},
-		{Field: "support_url", Flag: "support-url", Label: "Support URL"},
-	}
-	for _, field := range fields {
-		value := lastSignupOption(opts, field.Flag)
-		if value == "" && required[field.Field] {
-			var err *CLIError
-			value, err = a.signupValue(reader, opts, field.Flag, field.Label)
-			if err != nil {
-				return nil, err
-			}
-		}
-		if value != "" {
-			profile[field.Field] = value
-		}
-	}
-	if required["email"] {
-		profile["email"] = strings.TrimSpace(email)
-	}
-	if len(profile) > 0 {
-		body["profile"] = profile
-	}
-	country := lastSignupOption(opts, "country")
-	if country == "" && required["country"] {
-		var err *CLIError
-		country, err = a.signupValue(reader, opts, "country", "Business country")
-		if err != nil {
-			return nil, err
-		}
-	}
-	if country != "" {
-		body["country"] = strings.ToUpper(country)
-	}
-	if values := opts.Raw["requested-capability"]; len(values) > 0 {
-		capabilities := make([]string, 0, len(values))
-		for _, value := range values {
-			if value = strings.TrimSpace(value); value != "" {
-				capabilities = append(capabilities, value)
-			}
-		}
-		if len(capabilities) > 0 {
-			body["requested_capabilities"] = capabilities
-		}
-	}
-	encoded, err := json.Marshal(body)
-	if err != nil {
-		return nil, invalidResponseError("SIGNUP_INPUT_INVALID", "Could not encode onboarding input.", err)
-	}
-	return encoded, nil
 }
 
 func lastSignupOption(opts Options, name string) string {

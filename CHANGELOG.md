@@ -4,6 +4,7 @@
 
 See [Migrating to 3.0.0](docs/migrating-3.0.md) for script and MCP examples.
 
+- When Flint sends a positive `Retry-After`, the CLI waits at least that long and adds up to five seconds of random delay so commands retry at different times.
 - **Breaking** Exit 7 means a write may have taken effect. Check `error.outcome` and `error.unanswered` in JSON or `cli.outcome` and `cli.unanswered` in MCP. A network error exits 5 only when no write was applied.
 - Uncertain keyed writes show the key and the command to repeat the same request. The CLI counts each write attempt and keeps track of unanswered attempts even after a later refusal.
 - `flint signup` creates the initial sandbox key through `POST /v1/api-keys`. You can correct a mistyped verification code when Flint refuses it.

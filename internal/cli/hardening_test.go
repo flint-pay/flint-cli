@@ -857,11 +857,7 @@ func TestSignupTransportTimeoutDoesNotIncludeHumanInputDelay(t *testing.T) {
 		case "/v1/onboarding/start":
 			fmt.Fprint(w, `{"data":{"verification_token":"devver_123"}}`)
 		case "/v1/onboarding/verify-email":
-			fmt.Fprint(w, `{"data":{"onboarding_session_token":"devsess_123"}}`)
-		case "/v1/onboarding/state":
-			fmt.Fprint(w, `{"data":{"can_issue_api_key":false,"next_step":{"code":"refresh_account","machine_completable":true,"submit_method":"POST","submit_endpoint":"/v1/onboarding/advance"}}}`)
-		case "/v1/onboarding/advance":
-			fmt.Fprint(w, `{"data":{"can_issue_api_key":true,"default_sandbox_id":"test_123"}}`)
+			fmt.Fprint(w, `{"data":{"onboarding_session_token":"devsess_123","default_sandbox_id":"test_123"}}`)
 		case "/v1/api-keys":
 			if !signupKeyRequestValid(t, w, r) {
 				return
@@ -876,37 +872,10 @@ func TestSignupTransportTimeoutDoesNotIncludeHumanInputDelay(t *testing.T) {
 		app.IsTTY = func() bool { return true }
 		app.Stdin = &delayedReader{delay: 40 * time.Millisecond, reader: strings.NewReader("482193\n")}
 		exit := app.Run([]string{"signup", "--email", "dev@example.com", "--first-name", "Ada", "--last-name", "Lovelace", "--timeout", "20ms", "--output", "human"})
-		if time.Since(started) != 40*time.Millisecond || exit != ExitOK || requests != 5 || !strings.Contains(stdout.String(), "Your sandbox is ready for test payments.") {
+		if time.Since(started) != 40*time.Millisecond || exit != ExitOK || requests != 3 || !strings.Contains(stdout.String(), "Your sandbox is ready for test payments.") {
 			t.Fatalf("exit=%d requests=%d stdout=%s stderr=%s", exit, requests, stdout, stderr)
 		}
 	})
-}
-
-func TestSignupHumanActionBeforeInitialKeyFailsWithActionableState(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case "/v1/onboarding/start":
-			fmt.Fprint(w, `{"data":{"verification_token":"devver_123"}}`)
-		case "/v1/onboarding/verify-email":
-			fmt.Fprint(w, `{"data":{"onboarding_session_token":"devsess_123"}}`)
-		case "/v1/onboarding/state":
-			fmt.Fprint(w, `{"data":{"can_issue_api_key":false,"next_step":{"code":"complete_verification_step","owner":"human","machine_completable":false,"launch":{"endpoint":"/v1/merchant-account-sessions","component":"account_onboarding"}}}}`)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer server.Close()
-
-	app, stdout, stderr := testApp(t, server.URL)
-	t.Setenv("FLINT_API_KEY", "")
-	exit := app.Run([]string{
-		"signup", "--email", "dev@example.com", "--first-name", "Ada", "--last-name", "Lovelace",
-		"--verification-code", "482193", "--no-input", "--output", "json",
-	})
-	if exit != ExitAuth || stderr.Len() != 0 || !strings.Contains(stdout.String(), `"code":"SIGNUP_HUMAN_ACTION_REQUIRED"`) || !strings.Contains(stdout.String(), `"complete_verification_step"`) {
-		t.Fatalf("exit=%d stdout=%s stderr=%s", exit, stdout, stderr)
-	}
 }
 
 func TestSignupRevokesIssuedKeyWhenKeychainWriteFails(t *testing.T) {
@@ -973,7 +942,7 @@ func signupCompensationTestServer(t *testing.T, revoked *bool) *httptest.Server 
 		case "/v1/onboarding/verify-email":
 			fmt.Fprint(w, `{"data":{"onboarding_session_token":"devsess_123"}}`)
 		case "/v1/onboarding/state":
-			fmt.Fprint(w, `{"data":{"can_issue_api_key":true,"default_sandbox_id":"test_123"}}`)
+			fmt.Fprint(w, `{"data":{"status":"complete","default_sandbox_id":"test_123"}}`)
 		case "/v1/api-keys":
 			if !signupKeyRequestValid(t, w, r) {
 				return

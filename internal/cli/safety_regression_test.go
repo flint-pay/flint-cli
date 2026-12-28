@@ -271,7 +271,7 @@ func TestSignupCancellationAfterKeyIssuanceStillRevokesKey(t *testing.T) {
 		case "/v1/onboarding/verify-email":
 			io.WriteString(w, `{"data":{"onboarding_session_token":"synthetic"}}`)
 		case "/v1/onboarding/state":
-			io.WriteString(w, `{"data":{"can_issue_api_key":true,"default_sandbox_id":"test_review"}}`)
+			io.WriteString(w, `{"data":{"status":"complete","default_sandbox_id":"test_review"}}`)
 		case "/v1/api-keys":
 			io.WriteString(w, `{"data":{"secret_key":"flint_test_synthetic","api_key_id":"key_review","merchant_id":"mer_review"}}`)
 		case "/v1/api-keys/key_review/revoke":
