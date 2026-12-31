@@ -2,8 +2,8 @@
 
 `flint` is the command-line client for Flint's public API. Every command maps to a documented `/v1` route, so anything you can do over HTTP you can do from a shell, a script, or a CI job.
 
-- Guide: https://developers.withflintpay.com/docs/guides/cli
-- Command reference: https://developers.withflintpay.com/docs/cli
+- Guide: https://developers.withflintpay.com/docs/guides/cli?ref=github-flint-cli
+- Command reference: https://developers.withflintpay.com/docs/cli?ref=github-flint-cli
 - npm package source: [`npm/`](npm/)
 - [Migrate to 3.0.0](docs/migrating-3.0.md) · [Changelog](CHANGELOG.md)
 
@@ -54,7 +54,7 @@ docker run --rm -e FLINT_API_KEY -e HOME=/tmp \
 
 Move the key from `$HOME/flint-secrets/ci-key.json` to your secret store, then delete the file. Use `--reveal` only when you can keep the output out of logs.
 
-For profiles and forwarding webhooks to the host, see [Run in a container](https://developers.withflintpay.com/docs/guides/cli#run-in-a-container).
+For profiles and forwarding webhooks to the host, see [Run in a container](https://developers.withflintpay.com/docs/guides/cli?ref=github-flint-cli#run-in-a-container).
 
 ## Sign up and make a test payment
 

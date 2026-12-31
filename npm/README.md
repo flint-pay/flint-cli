@@ -116,8 +116,8 @@ In CI, pass the key through `FLINT_API_KEY` instead of the keychain, and set `FL
 
 ## Documentation
 
-- Guide: https://developers.withflintpay.com/docs/guides/cli
-- API reference: https://developers.withflintpay.com/docs/api
+- Guide: https://developers.withflintpay.com/docs/guides/cli?ref=npm-cli
+- API reference: https://developers.withflintpay.com/docs/api?ref=npm-cli
 - `flint help` for starting points, `flint <command> --help` for any single command
 - `flint schema commands customers --output json` for one group's machine-readable commands; omit the group for the complete, large catalog
 - `flint schema input customers create --output json` for the JSON Schema of a command's `--input` body
