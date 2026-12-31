@@ -37,4 +37,4 @@ flint payment-methods create --input '{"customer_id":"cus_01KEZF7C003ACYXT6Q5EQZ
 
 ## Changed output
 
-Several resources also changed names in responses, such as `refundable.subtotal_money` on order lines and `billing_hold.started_at` on subscriptions. If a script reads them with `--jq`, `--field` or `--select`, check it against `flint schema output COMMAND --output json` and the [API changelog](https://developers.withflintpay.com/changelog).
+Several resources also changed names in responses, such as `refundable.subtotal_money` on order lines and `billing_hold.started_at` on subscriptions. If a script reads them with `--jq`, `--field` or `--select`, check it against `flint schema output COMMAND --output json` and the [API changelog](https://developers.withflintpay.com/changelog?ref=github-flint-cli).
