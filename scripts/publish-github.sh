@@ -34,7 +34,16 @@ if [[ "$release" == '{}' ]]; then
   check_tag
   gh release create "$tag" --repo "$repo" --title "Flint CLI $version" \
     --notes "$notes" --generate-notes --verify-tag --draft "${flags[@]}"
-  release="$(find_release)"
+  # GitHub can take a few seconds to list a new draft.
+  for delay in 1 2 4 8 16 0; do
+    release="$(find_release)"
+    [[ "$release" == '{}' ]] || break
+    sleep "$delay"
+  done
+  if [[ "$release" == '{}' ]]; then
+    echo "GitHub doesn't list the new draft for $tag yet. Rerun this job to continue with it." >&2
+    exit 1
+  fi
 fi
 
 release_id="$(jq -er '.id' <<< "$release")"
