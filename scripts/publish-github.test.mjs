@@ -40,7 +40,12 @@ if (command === "release" && verb === "create") {
     if (state.tagAppearsBeforePublish && release?.assets.length === 3) names.push("cli/v2.2.0");
     console.log(JSON.stringify([names.map(name => ({ name }))]));
   } else {
-    console.log(JSON.stringify([release ? [release] : []]));
+    const listed = release && !state.listingsBeforeDraft;
+    if (release && state.listingsBeforeDraft) {
+      state.listingsBeforeDraft--;
+      save();
+    }
+    console.log(JSON.stringify([listed ? [release] : []]));
   }
 } else if (verb === "--allow-escape-sequences") {
   process.stdout.write(release.assets.find(a => a.id === Number(args.at(-1).split("/").at(-1))).bytes);
@@ -71,7 +76,7 @@ if (command === "release" && verb === "create") {
     assert.match(run().stderr, error);
     assert.deepEqual(readState(), config, "No draft creation when the tag check fails");
   }
-  writeFileSync(state, JSON.stringify({ interruptFirst: true }));
+  writeFileSync(state, JSON.stringify({ interruptFirst: true, listingsBeforeDraft: 1 }));
   assert.notEqual(run().status, 0);
   assert.equal(readState().release.draft, true);
   assert.equal(readState().release.assets.length, 1);
