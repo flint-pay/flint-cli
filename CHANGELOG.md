@@ -1,6 +1,6 @@
 # Changelog
 
-## 3.0.0-beta.1
+## 3.0.0-beta.2
 
 See [Migrating to 3.0.0](docs/migrating-3.0.md) for script and MCP examples.
 
