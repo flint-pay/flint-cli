@@ -91,6 +91,9 @@ func TestSignupNewServerFailedMintResumesWithoutVerification(t *testing.T) {
 	if exit := app.Run(args); exit == ExitOK || signupTestLoadPending(t, app) == nil {
 		t.Fatal("failed mint lost resumable progress")
 	}
+	if strings.Contains(out.String()+stderr.String(), "/go-live/stripe") || strings.Contains(out.String(), "payments_account_url") {
+		t.Fatalf("failed signup returned a payments link: %s", out)
+	}
 	out.Reset()
 	stderr.Reset()
 	if exit := app.Run([]string{"signup", "--verification-code", "123456", "--no-input", "--output", "json"}); exit != ExitOK {

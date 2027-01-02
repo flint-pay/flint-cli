@@ -178,6 +178,7 @@ func (a *App) runSignup(opts Options) int {
 		primary := invalidResponseError("INVALID_SIGNUP_RESPONSE", "Flint did not return the initial sandbox API key ID.", nil)
 		return a.fail(a.compensateIssuedSignupKey(baseURL, secret, apiKeyID, primary, opts), opts)
 	}
+	merchantID, _ := firstStringAt(created.Value, "data.merchant_id")
 	var persistenceErr *CLIError
 	lockErr := a.withConfigLock(func() error {
 		if a.Context != nil && a.Context.Err() != nil {
@@ -233,14 +234,11 @@ func (a *App) runSignup(opts Options) int {
 		if sameSignupChallenge(p.PendingSignup, pending) {
 			p.PendingSignup = nil
 		}
-		p.MerchantID = ""
+		p.MerchantID = merchantID
 		p.Environment = "sandbox"
 		p.SandboxID = sandboxID
 		p.APIKeyID = apiKeyID
 		p.bindAPIKeyServer(persistence.credentialStore, secret, baseURL)
-		if merchant, ok := firstStringAt(created.Value, "data.merchant_id"); ok {
-			p.MerchantID = merchant
-		}
 		cfg.Profiles[profile] = persistence.profileWithCredential(profile, p, true)
 		if saveErr := a.saveConfigUnlocked(cfg); saveErr != nil {
 			persistenceErr = configError("CONFIG_WRITE_FAILED", saveErr.Error(), saveErr)
@@ -281,7 +279,7 @@ func (a *App) runSignup(opts Options) int {
 			}
 		}
 	}
-	result := map[string]any{"data": map[string]any{
+	data := map[string]any{
 		"api_key":          valueAt(created.Value, "data"),
 		"onboarding":       signupOnboardingSummary(state.Value),
 		"credential_saved": true,
@@ -289,7 +287,12 @@ func (a *App) runSignup(opts Options) int {
 		"profile_guidance": guidance,
 		"profile_warnings": warnings,
 		"next_command":     nextCommand,
-	}}
+	}
+	var paymentsAccountURL string
+	if merchantID != "" {
+		paymentsAccountURL = dashboardURL(baseURL, "/go-live/stripe?merchant="+url.QueryEscape(merchantID))
+		data["payments_account_url"] = paymentsAccountURL
+	}
 	if opts.Output == "human" && opts.Field == "" && len(opts.Select) == 0 && opts.JQ == "" {
 		if !opts.Quiet {
 			if name := merchant["business_name"]; name != "" {
@@ -302,13 +305,17 @@ func (a *App) runSignup(opts Options) int {
 				fmt.Fprintln(a.Stdout, warning)
 			}
 			fmt.Fprintln(a.Stdout, guidance)
-			if _, err := fmt.Fprintf(a.Stdout, "You're signed up. Your sandbox is ready for test payments.\n\nMake a test payment:\n  %s\n\nPay with card 4242 4242 4242 4242, any future expiry date, and any CVC.\n", nextCommand); err != nil {
+			instructions := fmt.Sprintf("You're signed up. Your sandbox is ready for test payments.\n\nMake a test payment:\n  %s\n\nPay with card 4242 4242 4242 4242, any future expiry date, and any CVC.\n", nextCommand)
+			if paymentsAccountURL != "" {
+				instructions += fmt.Sprintf("\nTo take live payments, connect your Stripe account:\n  %s\nSign in to Flint as %s.\nNo Stripe account? The same page sets up payments with Flint.\nYour sandbox key works now either way.\n", paymentsAccountURL, terminalSafe(pending.Email))
+			}
+			if _, err := fmt.Fprint(a.Stdout, instructions); err != nil {
 				return a.fail(networkError("OUTPUT_WRITE_FAILED", "Could not display signup instructions.", err), opts)
 			}
 		}
 		return ExitOK
 	}
-	return a.outputLocal(result, nilCommand("signup"), opts)
+	return a.outputLocal(map[string]any{"data": data}, nilCommand("signup"), opts)
 }
 
 // Verification results can include a bearer token. Publish only known scalar

@@ -118,6 +118,8 @@ func TestSignupFlowTwoPhase(t *testing.T) {
 				paths = append(paths, r.URL.Path)
 				signupFlowSuccess(t, w, r)
 			})
+			app.IsTTY = func() bool { return true }
+			app.OpenBrowser = func(string) error { t.Fatal("signup opened a browser"); return nil }
 			var stored string
 			app.StoreCredential = func(_ string, secret string) error { stored = secret; return nil }
 			app.LoadCredential = func(string) (string, error) { return stored, nil }
@@ -136,6 +138,9 @@ func TestSignupFlowTwoPhase(t *testing.T) {
 			}
 			if output == "json" && !strings.Contains(out.String(), `"status":"verification_required"`) {
 				t.Fatalf("missing verification_required: %s", out)
+			}
+			if strings.Contains(out.String(), "/go-live/stripe") {
+				t.Fatalf("signup start returned a payments link: %s", out)
 			}
 			cfg, err := app.loadConfig()
 			if err != nil {
@@ -178,8 +183,11 @@ func TestSignupFlowTwoPhase(t *testing.T) {
 			if strings.Contains(out.String()+stderr.String(), "synthetic-verification") || strings.Contains(out.String(), stored) {
 				t.Fatal("signup output exposed a token or credential")
 			}
+			const paymentsAccountURL = "https://app.withflintpay.com/go-live/stripe?merchant=mer_new"
 			if output == "human" {
-				want := "You're signed up. Your sandbox is ready for test payments.\n\nMake a test payment:\n  " + "FLINT_BASE_URL='https://api.example.test' " + signupNextCommand + " --credential-store keyring\n\nPay with card 4242 4242 4242 4242, any future expiry date, and any CVC.\n"
+				want := "You're signed up. Your sandbox is ready for test payments.\n\nMake a test payment:\n  " + "FLINT_BASE_URL='https://api.example.test' " + signupNextCommand + " --credential-store keyring\n\nPay with card 4242 4242 4242 4242, any future expiry date, and any CVC.\n\n" +
+					"To take live payments, connect your Stripe account:\n  " + paymentsAccountURL + "\nSign in to Flint as dev@example.com.\n" +
+					"No Stripe account? The same page sets up payments with Flint.\nYour sandbox key works now either way.\n"
 				if !strings.HasSuffix(out.String(), want) {
 					t.Fatalf("human output = %s", out)
 				}
@@ -191,6 +199,9 @@ func TestSignupFlowTwoPhase(t *testing.T) {
 				if valueAt(result, "data.next_command") != "FLINT_BASE_URL='https://api.example.test' "+signupNextCommand+" --credential-store keyring" || valueAt(result, "data.credential_saved") != true || valueAt(result, "data.api_key.api_key_id") != "key_new" || valueAt(result, "data.onboarding.default_sandbox_id") != "test_new" {
 					t.Fatalf("JSON output = %s", out)
 				}
+				if got := valueAt(result, "data.payments_account_url"); got != paymentsAccountURL {
+					t.Fatalf("payments_account_url = %q, want %q", got, paymentsAccountURL)
+				}
 			}
 			out.Reset()
 			if exit := app.Run([]string{"payment-intents", "list", "--output", "json"}); exit != ExitOK {
@@ -200,11 +211,37 @@ func TestSignupFlowTwoPhase(t *testing.T) {
 	}
 }
 
+func TestSignupPaymentsAccountDashboardHost(t *testing.T) {
+	for _, tc := range []struct{ apiURL, dashboardHost string }{
+		{defaultAPIBaseURL, "app.withflintpay.com"},
+		{"https://api.staging.withflintpay.com", "app.staging.withflintpay.com"},
+	} {
+		t.Run(tc.dashboardHost, func(t *testing.T) {
+			app, out, stderr := signupFlowApp(t, func(w http.ResponseWriter, r *http.Request) { signupFlowSuccess(t, w, r) })
+			t.Setenv("FLINT_BASE_URL", tc.apiURL)
+			app.IsTTY = func() bool { return true }
+			app.OpenBrowser = func(string) error { t.Fatal("signup opened a browser"); return nil }
+			args := append(append([]string{}, signupFlowStartArgs...), "--verification-code", "123456", "--output", "json")
+			if exit := app.Run(args); exit != ExitOK {
+				t.Fatalf("signup exit=%d output=%s stderr=%s", exit, out, stderr)
+			}
+			var result map[string]any
+			if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+			want := "https://" + tc.dashboardHost + "/go-live/stripe?merchant=mer_new"
+			if got := valueAt(result, "data.payments_account_url"); got != want {
+				t.Fatalf("payments_account_url = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestSignupFlowMCP(t *testing.T) {
-	var starts int
+	var paths []string
 	app, _, _ := signupFlowApp(t, func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
 		if r.URL.Path == "/v1/onboarding/start" {
-			starts++
 			var body map[string]any
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				t.Error(err)
@@ -215,6 +252,7 @@ func TestSignupFlowMCP(t *testing.T) {
 		}
 		signupFlowSuccess(t, w, r)
 	})
+	app.OpenBrowser = func(string) error { t.Fatal("MCP signup opened a browser"); return nil }
 	app.mcpContext = app.pinMCPContext(mcpServeOptions(t))
 	for i, args := range []map[string]any{
 		{"email": "dev@example.com", "first_name": "Ada", "last_name": "Lovelace", "timezone": "America/Chicago"},
@@ -228,9 +266,14 @@ func TestSignupFlowMCP(t *testing.T) {
 		if strings.Contains(string(raw), "synthetic-verification") || strings.Contains(string(raw), "flint_test_synthetic_new") || (i == 0 && !strings.Contains(string(raw), "verification_required")) || (i == 1 && !strings.Contains(string(raw), "credential_saved")) {
 			t.Fatalf("MCP response = %s", raw)
 		}
+		value := mcpResultJSON(t, mcpObject(response["result"]))
+		link := valueAt(value, "data.payments_account_url")
+		if (i == 0 && link != nil) || (i == 1 && link != "https://app.withflintpay.com/go-live/stripe?merchant=mer_new") {
+			t.Fatalf("MCP call %d payments_account_url = %v", i+1, link)
+		}
 	}
-	if starts != 1 {
-		t.Fatalf("MCP restarted signup %d times", starts)
+	if !reflect.DeepEqual(paths, []string{"/v1/onboarding/start", "/v1/onboarding/verify-email", "/v1/onboarding/state", "/v1/api-keys"}) {
+		t.Fatalf("MCP signup requests = %v", paths)
 	}
 }
 

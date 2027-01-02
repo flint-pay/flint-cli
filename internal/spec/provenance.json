@@ -1,5 +1,5 @@
 {
-  "catalog_sha256": "e0e2ce123e8c37008486f7944373abb50471e325cac34268c3011285ccfb0562",
+  "catalog_sha256": "39c8c0407e09a830647a5de0f78d8090f4c694d29c853f7ff201f0db4096a9f1",
   "freshness_policy": "Intentionally pinned to this reviewed export for offline, reproducible CLI builds. Changes after source_commit are not included until the next reviewed snapshot refresh. No production freshness requests are made.",
   "operation_count": 803,
   "operation_set_sha256": "d675c7721ab6c8aaaffc25b57a8dc8b8688b495044248a990fc93e0f02408566",
