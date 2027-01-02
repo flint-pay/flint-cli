@@ -70,7 +70,7 @@ func additionalCommands(page []Arg, input Arg) []*Command {
 		},
 		{
 			Name: "signup", CanonicalName: "signup", Path: pathWithFlint("signup"),
-			Description: "Create an account and sandbox key. Without a code, email a verification code and save progress; finish with --verification-code. MCP and --no-input use two calls.",
+			Description: "Create an account and sandbox key and get a link to set up live payments. For MCP or --no-input, start with your name and email, then finish with the verification code.",
 			Local:       true,
 			Arguments: []Arg{
 				flag("email", "string", "", "", "Email address", false),
@@ -88,6 +88,7 @@ func additionalCommands(page []Arg, input Arg) []*Command {
 				"flint signup",
 				"flint signup --email dev@example.com --first-name Ada --last-name Lovelace --no-input --output json",
 				"flint signup --verification-code 482193 --no-input --output json",
+				"flint signup --verification-code 482193 --no-input --field payments_account_url",
 			),
 		},
 	}

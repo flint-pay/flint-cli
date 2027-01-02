@@ -63,7 +63,7 @@ Developer tools:
   flint schema events [<event_type>]                                List webhook event types, or print payload schemas for a type or prefix
   flint schema input <command>...                                   Print the JSON Schema of a command's --input body, or its documented body with --example
   flint schema output <command>...                                  Print a command output JSON Schema
-  flint signup                                                      Create an account and sandbox key. Without a code, email a verification code and save progress; finish with --verification-code. MCP and --no-input use two calls.
+  flint signup                                                      Create an account and sandbox key and get a link to set up live payments. For MCP or --no-input, start with your name and email, then finish with the verification code.
   flint support open                                                Start a Flint Help thread with your terminal context prefilled. Opens the composer in your browser; posting happens there.
   flint test-clocks advance <test_clock_id>                         Advance a test clock
   flint test-clocks create                                          Create a test clock

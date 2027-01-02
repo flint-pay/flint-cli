@@ -71,7 +71,21 @@ The first command succeeds with `data.status` set to `verification_required`. Th
 
 Use `--timezone` with an IANA name such as `America/Chicago` to set the business time zone during signup. This sets the default for reports and business dates. For MCP signup, pass `timezone` with the first call. The optional `--business-name` sets the name buyers see at checkout, on receipts, and in gift card emails. `--website-url`, `--support-email`, `--support-phone`, and `--support-url` also set the new merchant's profile. Send these with the first command; changed profile flags are rejected when resuming verification. Existing merchants keep their profile. The result reports the actual merchant details and warns when a requested value was not applied. To change the shared business profile later, use the Dashboard or run `flint login --live --new-session`, approve live access, then run `flint merchant update --context <live context ID> --business-name "Ada Labs" --confirm`. Sandbox API keys cannot change the shared profile.
 
-Successful signup saves and activates the new sandbox key, replacing the profile's previous login context. Signup sends the default sandbox ID and `access: "full"` to `POST /v1/api-keys`. JSON output includes `data.next_command`. For a custom API server, the printed continuation and payment commands include the required `FLINT_BASE_URL`; keep that environment setting when using the saved key. If the project pins an OAuth context in `.flint/config.json`, run signup outside the project or remove that pin first. Make your first test payment with:
+Successful signup saves and activates the new sandbox key, replacing the profile's previous login context. Signup sends the default sandbox ID and `access: "full"` to `POST /v1/api-keys`. JSON output includes `data.next_command`. For a custom API server, the printed continuation and payment commands include the required `FLINT_BASE_URL`; keep that environment setting when using the saved key. If the project pins an OAuth context in `.flint/config.json`, run signup outside the project or remove that pin first.
+
+Signup prints the link where the owner can connect Stripe or set up payments with Flint. In JSON and MCP, the completed signup returns the link as `data.payments_account_url`. For `--no-input` and MCP, use the result from the second call. For example, the following is an excerpt from a completed signup.
+
+```json
+{
+  "data": {
+    "payments_account_url": "https://app.withflintpay.com/go-live/stripe?merchant=mer_01KEZF7C00MPP0T9S0KH5BB4CC"
+  }
+}
+```
+
+If `flint onboarding state get --live` or a live merchant readiness response returns `connect_payments_account`, send the link to the owner. The owner signs in to Flint with the email used to sign up. The sandbox key works immediately.
+
+Make your first test payment with:
 
 ```sh
 flint payment-links create --name "Test payment" --item-name "Test payment" --amount 1000 --currency USD --open

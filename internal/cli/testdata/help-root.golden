@@ -37,7 +37,7 @@ Developer tools:
   resource-timelines               get
   sandboxes                        Developer sandboxes and sandbox-bound test keys.
   schema                           Command, input, output, error, and event schemas as JSON
-  signup                           Create an account and sandbox key. Without a code, email a verification code and save progress; finish with --verification-code. MCP and --no-input use two calls.
+  signup                           Create an account and sandbox key and get a link to set up live payments. For MCP or --no-input, start with your name and email, then finish with the verification code.
   support                          Start a Flint Help thread with your context prefilled
   test-clocks                      Sandbox clocks that move customers and their subscriptions through time.
   trigger                          Create sandbox resources that produce a webhook event; no automatic cleanup (reset the sandbox when done)
